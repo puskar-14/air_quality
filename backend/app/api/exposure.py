@@ -10,6 +10,7 @@ from app.utils.security import get_current_user_optional
 router = APIRouter(prefix="/exposure", tags=["Personal Pollution Exposure Score"])
 
 def get_effective_user_id(current_user: Optional[User], role: Optional[str], db: Session) -> int:
+    """Resolve authenticated user ID or fall back to matching demo role user."""
     if current_user:
         return current_user.id
     if role:
@@ -26,6 +27,7 @@ def get_exposure_summary(
     db: Session = Depends(get_db), 
     current_user: User = Depends(get_current_user_optional)
 ):
+    """Return 7-day inhaled dose summary, daily trend, and saved exposure log records."""
     user_id = get_effective_user_id(current_user, role, db)
     
     # Query records for this user (or fallback across sample users 1 and 3 if empty)
@@ -123,6 +125,7 @@ def add_exposure_record(
     db: Session = Depends(get_db), 
     current_user: User = Depends(get_current_user_optional)
 ):
+    """Persist an outdoor/indoor activity session and calculate inhaled particulate dose proxy."""
     user_id = get_effective_user_id(current_user, role or getattr(item, "role", None), db)
     
     # Breathing rate factors: Rest = 1.0, Walking = 1.6, Jogging/Cycling = 2.8
@@ -164,6 +167,7 @@ def delete_exposure_record(
     db: Session = Depends(get_db), 
     current_user: User = Depends(get_current_user_optional)
 ):
+    """Delete an exposure log record after verifying ownership or admin role."""
     rec = db.query(ExposureRecord).filter(ExposureRecord.id == record_id).first()
     if not rec:
         raise HTTPException(status_code=404, detail="Exposure log not found")

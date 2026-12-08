@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { searchLocations } from '../api/client';
+import { useLocationSearch } from '../hooks/useLocationSearch';
 
 export default function Navbar() {
   const { 
@@ -23,65 +24,18 @@ export default function Navbar() {
     triggerRefresh 
   } = useApp();
 
-  // Search States
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const {
+    searchQuery,
+    setSearchQuery,
+    searchResults,
+    isSearching,
+    dropdownOpen,
+    setDropdownOpen,
+    clearSearch,
+  } = useLocationSearch(cities, 250);
 
   const searchContainerRef = useRef(null);
   const searchInputRef = useRef(null);
-
-  // Debounced search for cities and localities
-  useEffect(() => {
-    if (!searchQuery || searchQuery.trim().length < 2) {
-      setSearchResults([]);
-      return;
-    }
-
-    const timer = setTimeout(async () => {
-      setIsSearching(true);
-      try {
-        const queryLower = searchQuery.toLowerCase().trim();
-
-        // 1. Local 108 seeded Indian cities
-        const localMatches = (cities || [])
-          .filter(c => c.name.toLowerCase().includes(queryLower) || (c.state && c.state.toLowerCase().includes(queryLower)))
-          .slice(0, 5)
-          .map(c => ({
-            name: c.name,
-            state: c.state,
-            lat: c.lat,
-            lon: c.lon,
-            type: 'city',
-            display_name: `${c.name}, ${c.state || 'India'}`
-          }));
-
-        // 2. Global / nationwide geocoding search API
-        let remoteMatches = [];
-        try {
-          const geoRes = await searchLocations(searchQuery);
-          const geoList = Array.isArray(geoRes.data) ? geoRes.data : (geoRes.data?.results || []);
-          remoteMatches = geoList
-            .filter(r => !localMatches.some(l => l.name.toLowerCase() === (r.name || '').toLowerCase()))
-            .slice(0, 4)
-            .map(r => ({ ...r, type: 'geo' }));
-        } catch {
-          // fallback to local matches
-        }
-
-        const combined = [...localMatches, ...remoteMatches];
-        setSearchResults(combined);
-        setDropdownOpen(combined.length > 0);
-      } catch (err) {
-        console.error('Navbar search error:', err);
-      } finally {
-        setIsSearching(false);
-      }
-    }, 250);
-
-    return () => clearTimeout(timer);
-  }, [searchQuery, cities]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -157,7 +111,6 @@ export default function Navbar() {
     } catch (err) {
       console.error('Search submit error:', err);
     } finally {
-      setIsSearching(false);
       setDropdownOpen(false);
     }
   };
@@ -272,11 +225,7 @@ export default function Navbar() {
                 <button
                   type="button"
                   aria-label="Clear search query"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setSearchResults([]);
-                    setDropdownOpen(false);
-                  }}
+                  onClick={clearSearch}
                   className="text-white/70 hover:text-white p-0.5 rounded transition-colors mr-1"
                 >
                   <X className="w-3 h-3" aria-hidden="true" />

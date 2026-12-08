@@ -34,8 +34,9 @@ export default function AirSenseChatPage() {
     has_external_key: false,
     providers: { gemini: false, openai: false, groq: false }
   });
-  const [providerChoice, setProviderChoice] = useState('gemini');
+  const [providerChoice, setProviderChoice] = useState(() => sessionStorage.getItem('urbanair_llm_provider') || 'gemini');
   const [apiKeyInput, setApiKeyInput] = useState('');
+  const [sessionApiKey, setSessionApiKey] = useState(() => sessionStorage.getItem('urbanair_llm_key') || '');
   const [savingKey, setSavingKey] = useState(false);
   const [keyFeedback, setKeyFeedback] = useState(null);
 
@@ -74,25 +75,32 @@ export default function AirSenseChatPage() {
 
   const handleSaveKey = async (e) => {
     if (e) e.preventDefault();
-    if (!apiKeyInput.trim()) return;
+    const cleanedKey = apiKeyInput.trim();
+    if (!cleanedKey) return;
 
     setSavingKey(true);
     setKeyFeedback(null);
     try {
-      const res = await saveLlmKey({
-        provider: providerChoice,
-        api_key: apiKeyInput.trim()
+      sessionStorage.setItem('urbanair_llm_key', cleanedKey);
+      sessionStorage.setItem('urbanair_llm_provider', providerChoice);
+      setSessionApiKey(cleanedKey);
+
+      if (localStorage.getItem('urbanair_token')) {
+        await saveLlmKey({ provider: providerChoice, api_key: cleanedKey }).catch(() => {});
+      }
+      setKeyFeedback({
+        type: 'success',
+        message: `${providerChoice.toUpperCase()} API key activated for this session!`,
       });
-      setKeyFeedback({ type: 'success', message: res.data.message || 'Key saved and activated!' });
       setApiKeyInput('');
       checkStatus();
       setTimeout(() => {
         setShowSettingsModal(false);
         setKeyFeedback(null);
-      }, 2500);
+      }, 2200);
     } catch (err) {
-      console.error('Error saving key:', err);
-      setKeyFeedback({ type: 'error', message: 'Failed to save key. Please verify input.' });
+      console.error('Error activating key:', err);
+      setKeyFeedback({ type: 'error', message: 'Failed to activate key. Please verify input.' });
     } finally {
       setSavingKey(false);
     }
@@ -117,7 +125,8 @@ export default function AirSenseChatPage() {
         query: q,
         city_name: selectedCity,
         conversation_history: messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
-        provider: 'auto'
+        api_key: sessionApiKey || undefined,
+        provider: sessionApiKey ? providerChoice : 'auto'
       });
 
       const aiMsg = {
@@ -338,7 +347,7 @@ export default function AirSenseChatPage() {
             <div className="flex items-center justify-between border-b border-dark-border pb-3">
               <div className="flex items-center gap-2">
                 <Settings className="w-5 h-5 text-brand-400" aria-hidden="true" />
-                <h3 id="llm-settings-title" className="text-base font-bold text-white">LLM Provider &amp; API Key Configuration</h3>
+                <h2 id="llm-settings-title" className="text-base font-bold text-white">LLM Provider &amp; API Key Configuration</h2>
               </div>
               <button
                 type="button"
@@ -396,7 +405,7 @@ export default function AirSenseChatPage() {
               </div>
 
               <div>
-                <label className="text-white block mb-1 font-semibold flex items-center justify-between">
+                <label htmlFor="llm-api-key-input" className="text-white block mb-1 font-semibold flex items-center justify-between">
                   <span>Enter {providerChoice.toUpperCase()} API Key</span>
                   {providerChoice === 'gemini' && (
                     <a
@@ -405,11 +414,12 @@ export default function AirSenseChatPage() {
                       rel="noreferrer"
                       className="text-[10px] text-brand-300 hover:text-white flex items-center gap-0.5 underline"
                     >
-                      Get Free Gemini Key <ExternalLink className="w-2.5 h-2.5" />
+                      Get Free Gemini Key <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
                     </a>
                   )}
                 </label>
                 <input
+                  id="llm-api-key-input"
                   type="password"
                   value={apiKeyInput}
                   onChange={(e) => setApiKeyInput(e.target.value)}

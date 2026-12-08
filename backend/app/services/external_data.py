@@ -12,6 +12,7 @@ MAX_CACHE_ENTRIES = 256
 
 
 def get_from_cache(key: str) -> Optional[Any]:
+    """Retrieve a cached entry if it has not exceeded CACHE_EXPIRY_SECONDS."""
     entry = _CACHE.get(key)
     if not entry:
         return None
@@ -22,6 +23,7 @@ def get_from_cache(key: str) -> Optional[Any]:
 
 
 def set_cache(key: str, data: Any):
+    """Store a cache entry while bounding total in-memory cache size."""
     if len(_CACHE) >= MAX_CACHE_ENTRIES:
         now = datetime.utcnow()
         expired = [k for k, v in _CACHE.items() if (now - v["timestamp"]).total_seconds() >= settings.CACHE_EXPIRY_SECONDS]

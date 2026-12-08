@@ -43,6 +43,7 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> List[str]:
+        """Parse comma-separated allowed CORS origin URLs into a clean list."""
         return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
 
     model_config = ConfigDict(case_sensitive=True, env_file=".env", extra="ignore")

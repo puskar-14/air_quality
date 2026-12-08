@@ -9,6 +9,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 @router.post("/register", response_model=UserOut)
 def register(user_in: UserRegister, db: Session = Depends(get_db)):
+    """Register a new citizen account with hashed password and lowest-privilege role."""
     if db.query(User).filter(User.username == user_in.username).first():
         raise HTTPException(status_code=400, detail="Username already registered")
     if db.query(User).filter(User.email == user_in.email).first():
@@ -29,6 +30,7 @@ def register(user_in: UserRegister, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=Token)
 def login(login_in: UserLogin, db: Session = Depends(get_db)):
+    """Authenticate user credentials and issue a signed JWT bearer token."""
     user = db.query(User).filter(User.username == login_in.username).first()
     if not user or not verify_password(login_in.password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password")
@@ -48,4 +50,5 @@ def login(login_in: UserLogin, db: Session = Depends(get_db)):
 
 @router.get("/me", response_model=UserOut)
 def get_me(current_user: User = Depends(get_current_user)):
+    """Return profile metadata for the currently authenticated user."""
     return current_user

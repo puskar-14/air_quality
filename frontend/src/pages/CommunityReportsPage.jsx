@@ -7,6 +7,7 @@ import {
   updateReportStatus, 
   deleteCommunityReport 
 } from '../api/client';
+import { formatIndianDateTime } from '../utils/formatters';
 import { 
   Users, Upload, CheckCircle2, ShieldAlert, Sparkles, Filter, Clock, 
   MapPin, Eye, Trash2, RefreshCw, AlertTriangle, Flame, Factory, 
@@ -204,22 +205,7 @@ export default function CommunityReportsPage() {
     return <span className="px-2.5 py-0.5 rounded text-[11px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/40">SUBMITTED</span>;
   };
 
-  const formatDate = (dateStr) => {
-    if (!dateStr) return 'Recently';
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString('en-IN', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true
-      });
-    } catch {
-      return dateStr;
-    }
-  };
+  const formatDate = (dateStr) => formatIndianDateTime(dateStr, true);
 
   return (
     <div className="space-y-6 max-w-[1600px] mx-auto text-white">
@@ -317,8 +303,9 @@ export default function CommunityReportsPage() {
 
           <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
             <div>
-              <label className="text-white block mb-1 font-semibold">Incident Classification</label>
+              <label htmlFor="report-incident-type" className="text-white block mb-1 font-semibold">Incident Classification</label>
               <select
+                id="report-incident-type"
                 value={incidentType}
                 onChange={(e) => setIncidentType(e.target.value)}
                 className="w-full bg-dark-bg border border-dark-border rounded-xl p-2.5 text-white font-medium focus:outline-none focus:border-brand-500"
@@ -332,7 +319,7 @@ export default function CommunityReportsPage() {
             </div>
 
             <div>
-              <label className="text-white block mb-1 font-semibold flex items-center justify-between">
+              <label htmlFor="report-location-name" className="text-white block mb-1 font-semibold flex items-center justify-between">
                 <span>Location Name</span>
                 <button
                   type="button"
@@ -343,6 +330,7 @@ export default function CommunityReportsPage() {
                 </button>
               </label>
               <input
+                id="report-location-name"
                 type="text"
                 value={locationName}
                 onChange={(e) => setLocationName(e.target.value)}
@@ -354,8 +342,9 @@ export default function CommunityReportsPage() {
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="text-white block mb-1 font-semibold">Latitude</label>
+                <label htmlFor="report-lat" className="text-white block mb-1 font-semibold">Latitude</label>
                 <input
+                  id="report-lat"
                   type="number"
                   step="0.0001"
                   value={lat}
@@ -365,8 +354,9 @@ export default function CommunityReportsPage() {
                 />
               </div>
               <div>
-                <label className="text-white block mb-1 font-semibold">Longitude</label>
+                <label htmlFor="report-lon" className="text-white block mb-1 font-semibold">Longitude</label>
                 <input
+                  id="report-lon"
                   type="number"
                   step="0.0001"
                   value={lon}
@@ -378,8 +368,9 @@ export default function CommunityReportsPage() {
             </div>
 
             <div>
-              <label className="text-white block mb-1 font-semibold">Reporter Name</label>
+              <label htmlFor="report-reporter-name" className="text-white block mb-1 font-semibold">Reporter Name</label>
               <input
+                id="report-reporter-name"
                 type="text"
                 value={reporterName}
                 onChange={(e) => setReporterName(e.target.value)}
@@ -389,8 +380,9 @@ export default function CommunityReportsPage() {
             </div>
 
             <div>
-              <label className="text-white block mb-1 font-semibold">Incident Description</label>
+              <label htmlFor="report-description" className="text-white block mb-1 font-semibold">Incident Description</label>
               <textarea
+                id="report-description"
                 rows="3"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -401,11 +393,12 @@ export default function CommunityReportsPage() {
             </div>
 
             <div>
-              <label className="text-white block mb-1 font-semibold flex items-center justify-between">
+              <label htmlFor="report-evidence-file" className="text-white block mb-1 font-semibold flex items-center justify-between">
                 <span>Photograph Evidence</span>
                 <span className="text-[10px] text-[#9DC4B5] font-mono">CV Scanner</span>
               </label>
               <input
+                id="report-evidence-file"
                 type="file"
                 accept="image/*"
                 onChange={handleFileChange}
@@ -507,8 +500,8 @@ export default function CommunityReportsPage() {
 
           {filteredReports.length === 0 ? (
             <div className="py-16 text-center space-y-3 bg-dark-surface rounded-2xl border border-dashed border-dark-border">
-              <Users className="w-12 h-12 text-brand-400 mx-auto opacity-60" />
-              <h4 className="text-sm font-bold text-white">No Incident Reports Match Current Filter</h4>
+              <Users className="w-12 h-12 text-brand-400 mx-auto opacity-60" aria-hidden="true" />
+              <h3 className="text-sm font-bold text-white">No Incident Reports Match Current Filter</h3>
               <p className="text-xs text-[#e5f3ed] max-w-md mx-auto">
                 No active complaints match "{searchQuery || statusFilter || typeFilter}". Adjust filters or report an incident above.
               </p>
@@ -557,6 +550,7 @@ export default function CommunityReportsPage() {
 
                       {/* Administrative Status Switcher */}
                       <select
+                        aria-label={`Update status for report ${r.id}`}
                         value={r.status}
                         onChange={(e) => handleStatusChange(r.id, e.target.value)}
                         className="bg-dark-bg border border-dark-border text-[11px] rounded-lg px-2 py-1 text-white font-semibold focus:outline-none focus:border-brand-500 cursor-pointer"

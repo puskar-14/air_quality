@@ -535,10 +535,11 @@ export default function DigitalTwinPage() {
         {/* Search Input Row */}
         <div className="relative">
           <div className="flex items-center gap-2 bg-dark-bg border border-dark-border rounded-xl px-3.5 py-2 focus-within:border-brand-500 focus-within:ring-1 focus-within:ring-brand-500/30 transition-all shadow-inner">
-            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+            <Search className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
             <input
               ref={searchInputRef}
               type="text"
+              aria-label="Search any city, district, town or area globally"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onFocus={() => { if (searchResults.length > 0) setSearchDropdownOpen(true); }}
@@ -1077,7 +1078,7 @@ export default function DigitalTwinPage() {
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="text-base font-bold text-white">{inspectedArea.location.name}</h3>
+                  <h2 className="text-base font-bold text-white">{inspectedArea.location.name}</h2>
                   <span 
                     className="text-xs px-2.5 py-0.5 rounded-full font-bold text-white shadow-sm"
                     style={{ backgroundColor: getAQIColor(inspectedArea.aqi) }}
@@ -1165,7 +1166,7 @@ export default function DigitalTwinPage() {
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="text-base font-bold text-white">{selectedLandmark.name}</h3>
+                  <h2 className="text-base font-bold text-white">{selectedLandmark.name}</h2>
                   <span className="text-xs px-2 py-0.5 rounded bg-brand-500/20 text-brand-300 border border-brand-500/30 font-semibold">
                     {selectedLandmark.category}
                   </span>
@@ -1244,6 +1245,7 @@ export default function DigitalTwinPage() {
         {/* Timeline Slider */}
         <input
           type="range"
+          aria-label="Historical playback timeline slider"
           min="0"
           max={Math.max(0, historyData.length - 1)}
           value={selectedPlaybackIndex}

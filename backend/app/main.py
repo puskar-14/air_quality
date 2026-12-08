@@ -41,7 +41,7 @@ logger = logging.getLogger("urbanair")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Create tables, seed data, start background scheduler
+    """Initialize DB tables, seed baseline cities/stations, and manage background scheduler."""
     logger.info("Starting UrbanAir AI Backend...")
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
@@ -79,6 +79,7 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
     response.headers.setdefault("Permissions-Policy", "geolocation=(self), camera=(), microphone=()")
     return response
 
@@ -105,6 +106,7 @@ app.include_router(geo_router, prefix=v1)
 
 @app.get("/health")
 def health_check():
+    """Return service health, DB connectivity, and scheduler status."""
     return {
         "status": "HEALTHY",
         "database": "CONNECTED",
@@ -113,6 +115,7 @@ def health_check():
 
 @app.get("/api/v1/info")
 def platform_info():
+    """Return platform metadata and API documentation URLs."""
     return {
         "platform": settings.PROJECT_NAME,
         "tagline": settings.TAGLINE,
@@ -132,6 +135,7 @@ if os.path.exists(frontend_dist):
 
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
+        """Serve built SPA assets and fallback index.html for client-side routes."""
         if full_path.startswith("api") or full_path.startswith("docs") or full_path.startswith("redoc") or full_path.startswith("openapi.json"):
             raise HTTPException(status_code=404, detail="Not found")
         file_path = os.path.join(frontend_dist, full_path)
@@ -141,6 +145,7 @@ if os.path.exists(frontend_dist):
 else:
     @app.get("/")
     def root():
+        """Return API platform metadata when built frontend bundle is absent."""
         return {
             "platform": settings.PROJECT_NAME,
             "tagline": settings.TAGLINE,

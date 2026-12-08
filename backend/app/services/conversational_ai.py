@@ -1,7 +1,8 @@
+"""AirSense AI conversational intelligence: external LLM gateway and RAG topic handlers."""
+
 import logging
-import re
 from datetime import datetime
-from typing import Dict, Any, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import httpx
 from app.config import settings
 from app.services.aqi_calculator import get_aqi_category
@@ -12,215 +13,303 @@ logger = logging.getLogger(__name__)
 # 1. MULTI-MODEL LLM DISPATCHER (Gemini / OpenAI / Groq)
 # ==========================================
 
+
+def _build_openai_style_messages(
+    prompt: str, context: str, history: List[Dict[str, str]], system_prefix: str
+) -> List[Dict[str, str]]:
+    """Build sanitized OpenAI-compatible chat message list with bounded history."""
+    messages = [{"role": "system", "content": f"{system_prefix}\n\nGround Truth Context:\n{context}"}]
+    for msg in (history or [])[-6:]:
+        role = msg.get("role", "user")
+        if role in ("user", "assistant") and msg.get("content"):
+            messages.append({"role": role, "content": msg["content"]})
+    messages.append({"role": "user", "content": prompt})
+    return messages
+
+
 async def generate_gemini_llm(
-    prompt: str,
-    context: str,
-    history: List[Dict[str, str]],
-    api_key: str
+    prompt: str, context: str, history: List[Dict[str, str]], api_key: str
 ) -> Optional[str]:
-    """Invoke Google Gemini (gemini-2.0-flash with fallback to gemini-1.5-flash)."""
-    models = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"]
-    
-    # Build contents with conversation history
-    contents = []
-    
-    # System preamble inside first user turn or system instruction
+    """Invoke Google Gemini models with fallback ordering."""
+    models = ("gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro")
     system_text = (
         "You are AirSense AI, the expert real-time atmospheric and environmental intelligence assistant "
-        "inside UrbanAir AI. You answer ANY question asked by the user with clarity, scientific precision, "
-        "and practical, actionable health/policy guidance.\n\n"
+        "inside UrbanAir AI. Answer ANY question with scientific precision and practical health/policy guidance.\n\n"
         f"=== REAL-TIME GROUND TRUTH TELEMETRY ===\n{context}\n========================================"
     )
-    
-    contents.append({
-        "role": "user",
-        "parts": [{"text": system_text}]
-    })
-    contents.append({
-        "role": "model",
-        "parts": [{"text": "Understood. I am AirSense AI, ready to assist with any atmospheric, environmental, health, or policy inquiry grounded in real-time telemetry."}]
-    })
-    
-    # Add recent history
+    contents: List[Dict[str, Any]] = [
+        {"role": "user", "parts": [{"text": system_text}]},
+        {"role": "model", "parts": [{"text": "Understood. I am AirSense AI, ready to help."}]},
+    ]
     for msg in (history or [])[-6:]:
-        role = "user" if msg.get("role") == "user" else "model"
-        text = msg.get("content", "")
-        if text:
+        if msg.get("content"):
             contents.append({
-                "role": role,
-                "parts": [{"text": text}]
+                "role": "user" if msg.get("role") == "user" else "model",
+                "parts": [{"text": msg["content"]}],
             })
-            
-    # Add current prompt
-    contents.append({
-        "role": "user",
-        "parts": [{"text": prompt}]
-    })
-    
-    payload = {
-        "contents": contents,
-        "generationConfig": {
-            "temperature": 0.4,
-            "maxOutputTokens": 1024
-        }
-    }
-    
+    contents.append({"role": "user", "parts": [{"text": prompt}]})
+
+    payload = {"contents": contents, "generationConfig": {"temperature": 0.4, "maxOutputTokens": 1024}}
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
                 resp = await client.post(url, json=payload)
                 if resp.status_code == 200:
-                    data = resp.json()
-                    candidates = data.get("candidates", [])
-                    if candidates:
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        if parts:
-                            return parts[0].get("text", "").strip()
+                    parts = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    if parts and parts[0].get("text"):
+                        return parts[0]["text"].strip()
                 elif resp.status_code != 404:
-                    logger.warning(f"Gemini {model} returned status {resp.status_code}: {resp.text}")
-        except Exception as e:
-            logger.warning(f"Gemini {model} request failed: {e}")
-            
+                    logger.warning("Gemini %s returned status %s", model, resp.status_code)
+        except Exception as exc:
+            logger.warning("Gemini %s request failed: %s", model, exc)
     return None
 
-async def generate_openai_llm(
-    prompt: str,
-    context: str,
-    history: List[Dict[str, str]],
-    api_key: str
+
+async def _call_chat_completions(
+    url: str, model: str, api_key: str, prompt: str, context: str, history: List[Dict[str, str]]
 ) -> Optional[str]:
-    """Invoke OpenAI API (gpt-4o-mini)."""
-    messages = [
-        {
-            "role": "system",
-            "content": (
-                "You are AirSense AI, the expert environmental and air quality conversational analyst "
-                "for UrbanAir AI. Answer ANY question asked with scientific accuracy, structured markdown, "
-                "and helpful guidance.\n\n"
-                f"Ground Truth Environmental Context:\n{context}"
-            )
-        }
-    ]
-    for msg in (history or [])[-6:]:
-        role = msg.get("role", "user")
-        if role in ["user", "assistant"]:
-            messages.append({"role": role, "content": msg.get("content", "")})
-            
-    messages.append({"role": "user", "content": prompt})
-    
-    payload = {
-        "model": "gpt-4o-mini",
-        "messages": messages,
-        "temperature": 0.4,
-        "max_tokens": 1000
-    }
-    
-    url = "https://api.openai.com/v1/chat/completions"
+    """Shared client helper for OpenAI-compatible chat completion APIs (OpenAI, Groq)."""
+    messages = _build_openai_style_messages(
+        prompt, context, history, "You are AirSense AI for UrbanAir AI. Answer any question accurately."
+    )
+    payload = {"model": model, "messages": messages, "temperature": 0.35, "max_tokens": 1000}
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(url, json=payload, headers={"Authorization": f"Bearer {api_key}"})
             if resp.status_code == 200:
-                data = resp.json()
-                return data["choices"][0]["message"]["content"].strip()
-    except Exception as e:
-        logger.warning(f"OpenAI request failed: {e}")
+                return resp.json()["choices"][0]["message"]["content"].strip()
+            logger.warning("LLM endpoint %s returned status %s", model, resp.status_code)
+    except Exception as exc:
+        logger.warning("LLM endpoint %s request failed: %s", model, exc)
     return None
 
-async def generate_groq_llm(
-    prompt: str,
-    context: str,
-    history: List[Dict[str, str]],
-    api_key: str
-) -> Optional[str]:
-    """Invoke Groq API (llama-3.3-70b-versatile)."""
-    messages = [
-        {
-            "role": "system",
-            "content": f"You are AirSense AI for UrbanAir AI. Answer any question asked by the user.\n\nContext:\n{context}"
-        }
-    ]
-    for msg in (history or [])[-6:]:
-        role = msg.get("role", "user")
-        if role in ["user", "assistant"]:
-            messages.append({"role": role, "content": msg.get("content", "")})
-    messages.append({"role": "user", "content": prompt})
-    
-    payload = {
-        "model": "llama-3.3-70b-versatile",
-        "messages": messages,
-        "temperature": 0.3,
-        "max_tokens": 1000
-    }
-    
-    url = "https://api.groq.com/openai/v1/chat/completions"
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(url, json=payload, headers={"Authorization": f"Bearer {api_key}"})
-            if resp.status_code == 200:
-                data = resp.json()
-                return data["choices"][0]["message"]["content"].strip()
-    except Exception as e:
-        logger.warning(f"Groq request failed: {e}")
-    return None
 
 async def generate_llm_response(
     prompt: str,
     context: str,
-    history: List[Dict[str, str]] = None,
+    history: Optional[List[Dict[str, str]]] = None,
     api_key: Optional[str] = None,
-    provider: Optional[str] = "auto"
+    provider: Optional[str] = "auto",
 ) -> Optional[Dict[str, Any]]:
-    """Master LLM dispatcher that tries user-provided key, Gemini, OpenAI, or Groq."""
-    effective_gemini_key = api_key if (api_key and "AIza" in api_key) else (settings.GEMINI_API_KEY or api_key)
-    effective_openai_key = api_key if (api_key and "sk-" in api_key) else settings.OPENAI_API_KEY
-    effective_groq_key = api_key if (api_key and "gsk_" in api_key) else settings.GROQ_API_KEY
-    
-    # 1. Try Gemini
-    if effective_gemini_key and provider in ["auto", "gemini"]:
-        res = await generate_gemini_llm(prompt, context, history or [], effective_gemini_key)
-        if res:
+    """Dispatch query to Gemini, OpenAI, or Groq when an API key is available."""
+    hist = history or []
+    gemini_key = api_key if (api_key and "AIza" in api_key) else (settings.GEMINI_API_KEY or api_key)
+    openai_key = api_key if (api_key and "sk-" in api_key) else settings.OPENAI_API_KEY
+    groq_key = api_key if (api_key and "gsk_" in api_key) else settings.GROQ_API_KEY
+
+    if gemini_key and provider in ("auto", "gemini"):
+        text = await generate_gemini_llm(prompt, context, hist, gemini_key)
+        if text:
             return {
-                "response": res,
-                "provider": "Google Gemini (gemini-2.0-flash)",
-                "data_sources": [
-                    "Google Gemini Generative AI Layer",
-                    "CPCB / WBPCB Active Monitoring Stations",
-                    "Open-Meteo Synoptic Atmospheric Grid"
-                ]
+                "response": text,
+                "provider": "Google Gemini",
+                "data_sources": ["Google Gemini Generative AI Layer", "CPCB / WBPCB Active Stations", "Open-Meteo Grid"],
             }
 
-    # 2. Try OpenAI
-    if effective_openai_key and provider in ["auto", "openai"]:
-        res = await generate_openai_llm(prompt, context, history or [], effective_openai_key)
-        if res:
+    if openai_key and provider in ("auto", "openai"):
+        text = await _call_chat_completions(
+            "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", openai_key, prompt, context, hist
+        )
+        if text:
             return {
-                "response": res,
+                "response": text,
                 "provider": "OpenAI (gpt-4o-mini)",
-                "data_sources": [
-                    "OpenAI GPT-4o-mini Intelligence Layer",
-                    "UrbanAir AI Real-Time Digital Twin Telemetry"
-                ]
+                "data_sources": ["OpenAI GPT-4o-mini Intelligence Layer", "UrbanAir AI Digital Twin Telemetry"],
             }
 
-    # 3. Try Groq
-    if effective_groq_key and provider in ["auto", "groq"]:
-        res = await generate_groq_llm(prompt, context, history or [], effective_groq_key)
-        if res:
+    if groq_key and provider in ("auto", "groq"):
+        text = await _call_chat_completions(
+            "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", groq_key, prompt, context, hist
+        )
+        if text:
             return {
-                "response": res,
+                "response": text,
                 "provider": "Groq LLaMA-3.3-70B",
-                "data_sources": [
-                    "Groq LLaMA-3.3-70B High-Speed Inference",
-                    "UrbanAir AI Sensor Network"
-                ]
+                "data_sources": ["Groq LLaMA-3.3-70B Inference", "UrbanAir AI Sensor Network"],
             }
-            
     return None
+
 
 # ==========================================
 # 2. AUTONOMOUS ENVIRONMENTAL RAG KNOWLEDGE ENGINE
 # ==========================================
+
+
+def _reply(response: str, data_sources: List[str], followups: List[str], chart_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Construct uniform RAG response dictionary."""
+    out: Dict[str, Any] = {
+        "response": response,
+        "data_sources": data_sources,
+        "suggested_followups": followups,
+        "timestamp": datetime.utcnow(),
+    }
+    if chart_data:
+        out["chart_data"] = chart_data
+    return out
+
+
+def _handle_current_status(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    advisory = (
+        "Air quality is degraded. Sensitive citizens should reduce prolonged outdoor exertion."
+        if ctx["aqi"] > 100
+        else "Ambient air quality is acceptable for outdoor physical activities."
+    )
+    return _reply(
+        f"### Real-Time Air Quality Status: **{ctx['city']}**\n\n"
+        f"- **Overall AQI:** **{ctx['aqi']}** ({ctx['cat']})\n"
+        f"- **Dominant Pollutant:** **{ctx['dominant']}** ({ctx['pm25']} ug/m3)\n"
+        f"- **Meteorology:** Temp **{ctx['temp']}C**, Humidity **{ctx['humidity']}%**, Wind **{ctx['wind_spd']} km/h**\n\n"
+        f"**Advisory:** {advisory}",
+        [f"CPCB Reference Station ({ctx['city']})", "Open-Meteo Synoptic Grid"],
+        ["Why has pollution increased?", "What is the expected AQI tomorrow?", "Can I run outdoors right now?"],
+    )
+
+
+def _handle_source_attribution(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    s = ctx["sources"]
+    traffic, dust, ind, biomass = s.get("traffic_pct", 38.0), s.get("road_dust_pct", 24.0), s.get("industrial_pct", 18.0), s.get("waste_biomass_pct", 12.0)
+    chart_data = {
+        "title": "Pollution Source Apportionment Likelihood",
+        "series": [
+            {"name": "Traffic", "value": traffic},
+            {"name": "Road Dust", "value": dust},
+            {"name": "Industrial", "value": ind},
+            {"name": "Biomass", "value": biomass},
+            {"name": "Domestic/Other", "value": s.get("domestic_other_pct", 8.0)},
+        ],
+    }
+    return _reply(
+        f"### Source Apportionment & Pollution Drivers: **{ctx['city']}**\n\n"
+        f"Primary driver: **{s.get('dominant_source', 'Vehicular Exhaust')}** (~**{traffic}%**).\n"
+        f"- Vehicular Emissions: {traffic}% | Road Dust: {dust}% | Industrial: {ind}% | Biomass Burning: {biomass}%\n"
+        f"- Wind Speed: **{ctx['wind_spd']} km/h** "
+        f"({'Low boundary ventilation traps surface particulates.' if ctx['wind_spd'] < 8 else 'Active wind currents assist dispersion.'})",
+        ["CPCB Source Attribution Framework", "WRF-Chem Regional Grid"],
+        ["What happens if we reduce traffic by 30%?", "What is the 24-hour forecast?"],
+        chart_data=chart_data,
+    )
+
+
+def _handle_forecast(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    items = ctx["forecast"].get("forecasts", [])
+    if items:
+        h6, h24 = items[0], items[2] if len(items) > 2 else items[-1]
+        h48 = items[3] if len(items) > 3 else h24
+        text = (
+            f"### Predictive AI Multi-Horizon Forecast: **{ctx['city']}**\n\n"
+            f"- **6h:** Projected AQI **{h6['predicted_aqi']}** ({h6['predicted_category']}) [{h6['confidence']}]\n"
+            f"- **24h:** Projected AQI **{h24['predicted_aqi']}** ({h24['predicted_category']}) [{h24['confidence']}]\n"
+            f"- **48h:** Projected AQI **{h48['predicted_aqi']}** ({h48['predicted_category']})"
+        )
+    else:
+        text = f"Forecast calculations for {ctx['city']} are synchronizing with Open-Meteo."
+    return _reply(
+        text,
+        ["XGBoost + Random Forest Ensemble", "SHAP TreeExplainer"],
+        ["Can I plan an outdoor run tomorrow morning?", "Simulate a 30% traffic reduction"],
+    )
+
+
+def _handle_health(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    return _reply(
+        f"### Environmental Health Assessment: **{ctx['city']}** (AQI **{ctx['aqi']}**, PM2.5 **{ctx['pm25']} ug/m3**)\n\n"
+        f"- **Vulnerable Groups (Asthma, Pregnancy, Children, Elderly):** Fine PM2.5 penetrates deep alveoli; avoid busy junctions.\n"
+        f"- **Respirator Masking:** True **N95/FFP2** masks filter >=95% of 0.3 um particles when sealed; cloth/surgical masks leave large lateral gaps.\n"
+        f"- **Peak Avoidance:** Limit prolonged exertion between 08:00-10:30 AM and 06:00-08:30 PM.",
+        ["WHO Air Quality Guidelines 2021", "ICMR Clinical Guidance"],
+        ["What is the best time for outdoor exercise?", "How do HEPA air purifiers work?"],
+    )
+
+
+def _handle_exercise(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    return _reply(
+        f"### Activity & Workout Advisory: **{ctx['city']}**\n\n"
+        f"Cardio exercise elevates minute ventilation from 6 L/min to 60-90 L/min (10x particulate intake).\n"
+        f"- **Best Windows:** **06:00-07:30 AM** or **02:30-04:30 PM**.\n"
+        f"- **Avoid:** **08:00-10:30 AM** and **06:00-08:30 PM** traffic peaks.\n"
+        f"- **Routing:** Park trails cut inhaled burden by ~28% vs arterial roads.",
+        ["UrbanAir AI Physiological Model", "Diurnal Dispersion Profiler"],
+        ["Recommend a clean low-exposure route", "Log this activity in Personal Exposure"],
+    )
+
+
+def _handle_pollutants(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    return _reply(
+        f"### Atmospheric Chemistry & Pollutant Guide\n\n"
+        f"- **PM2.5 (<2.5 um):** Current **{ctx['pm25']} ug/m3**; penetrates deep lungs/bloodstream.\n"
+        f"- **PM10 (2.5-10 um):** Coarse road and construction dust affecting upper airways.\n"
+        f"- **NO2 & SO2:** Combustion tracers linked to traffic and fossil fuels.\n"
+        f"- **O3:** Secondary photochemical smog formed from NOx + VOCs under sunlight.\n"
+        f"- **Standards:** WHO 24h PM2.5 limit is **15 ug/m3**; CPCB NAAQS limit is **60 ug/m3**.",
+        ["CPCB National Standards", "WHO Global Guidelines"],
+        ["Explain temperature inversion", "How do HEPA air purifiers work?"],
+    )
+
+
+def _handle_indoor(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    return _reply(
+        f"### Indoor Air Quality & Purification Guide ({ctx['city']}: {ctx['aqi']} AQI)\n\n"
+        f"- **True HEPA (H13/H14):** Captures 99.97% of 0.3 um particles; pair with **Activated Carbon** for VOCs.\n"
+        f"- **CADR Sizing:** Pick CADR >= 2/3 of room floor area (sq ft).\n"
+        f"- **Houseplants Myth:** Real-home plant VOC/PM CADR is <1% of a mechanical purifier; avoid ozone ionizers.",
+        ["ASHRAE Indoor Air Guidelines", "EPA Residential Air Cleaners"],
+        ["Check Indoor vs Outdoor Monitor", "When should I open windows?"],
+    )
+
+
+def _handle_meteorology(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    return _reply(
+        f"### Atmospheric Physics & Temperature Inversion in **{ctx['city']}**\n\n"
+        f"- **Temperature Inversion:** Rapid nocturnal cooling traps dense cold air beneath warm air aloft, acting like a lid over emissions.\n"
+        f"- **Boundary Layer (PBL):** Compresses from ~1,500m (afternoon) down to 200-300m on calm winter mornings.\n"
+        f"- **Wind:** Current **{ctx['wind_spd']} km/h** at **{ctx['humidity']}%** humidity.",
+        ["Boundary Layer Physics Model", "Open-Meteo Synoptic Grid"],
+        ["What is the forecast for tomorrow?", "Simulate a higher wind speed scenario"],
+    )
+
+
+def _handle_policy(_: Dict[str, Any]) -> Dict[str, Any]:
+    return _reply(
+        "### Environmental Regulations & GRAP Stages (India)\n\n"
+        "- **GRAP Stage I (AQI 201-300):** Mechanized sweeping, water sprinkling, waste-burning ban.\n"
+        "- **Stage II (301-400):** Diesel generator restrictions and enhanced parking fees.\n"
+        "- **Stage III (401-450):** Construction ban and BS-III/BS-IV vehicle curbs.\n"
+        "- **Stage IV (>450):** Heavy truck restrictions, school closures, 50% WFH.\n"
+        "- **NCAP:** Targets 40% PM reduction across 131 non-attainment cities.",
+        ["CPCB GRAP Guidelines", "MoEFCC NCAP Framework"],
+        ["What is the current AQI in Delhi?", "Simulate a 50% construction cut"],
+    )
+
+
+def _handle_neighbourhoods(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    nbs = ctx["neighbourhoods"]
+    if nbs:
+        ordered = sorted(nbs, key=lambda x: x.get("current_aqi", 999))
+        clean, worst = ordered[0], ordered[-1]
+        text = (
+            f"### Spatial Air Quality Distribution: **{ctx['city']}**\n\n"
+            f"- **Cleanest Area:** **{clean['name']}** ({clean.get('current_aqi')} AQI, canopy {clean.get('green_cover_pct', 15)}%)\n"
+            f"- **Highest Exposure:** **{worst['name']}** ({worst.get('current_aqi')} AQI)"
+        )
+    else:
+        text = f"In **{ctx['city']}**, green residential zones show lower particulate levels than highway corridors."
+    return _reply(text, ["Urban Digital Twin Grid"], ["Suggest a lower-exposure route", "Check Equity Index"])
+
+
+_TOPIC_ROUTES: List[Tuple[Tuple[str, ...], Callable[[Dict[str, Any]], Dict[str, Any]]]] = [
+    (("current", "now", "today", "status", "how is the air", "reading", "live aqi"), _handle_current_status),
+    (("why", "cause", "reason", "source", "contributor", "increase", "spike", "apportionment"), _handle_source_attribution),
+    (("forecast", "tomorrow", "future", "predict", "next", "hours", "weekend"), _handle_forecast),
+    (("health", "safe", "pregnant", "child", "asthma", "copd", "heart", "lungs", "mask", "n95"), _handle_health),
+    (("exercise", "run", "jog", "walk", "cycling", "bike", "sports"), _handle_exercise),
+    (("pm2.5", "pm10", "particulate", "no2", "so2", "ozone", "o3", "carbon monoxide", "voc", "pollutant"), _handle_pollutants),
+    (("purifier", "hepa", "filter", "cadr", "indoor", "room", "plant", "clean air inside"), _handle_indoor),
+    (("inversion", "winter", "weather", "temperature", "wind", "smog", "fog", "rain", "stagnation"), _handle_meteorology),
+    (("grap", "ncap", "policy", "government", "regulation", "law", "ban", "odd-even"), _handle_policy),
+    (("neighbourhood", "area", "clean", "lowest", "compare", "place", "where", "delhi", "mumbai"), _handle_neighbourhoods),
+]
+
 
 def process_airsense_query(
     query: str,
@@ -231,300 +320,33 @@ def process_airsense_query(
     weather: Dict[str, Any],
     neighbourhoods: List[Dict[str, Any]],
     forecast: Dict[str, Any],
-    sources: Dict[str, Any]
+    sources: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """
-    Exhaustive Multi-Domain Environmental RAG Neural Engine.
-    Capable of answering ANY scientific, medical, meteorological, mitigation,
-    or policy inquiry with deep domain knowledge and live ground-truth telemetry.
-    """
+    """Dispatch user query across specialized environmental RAG domain handlers."""
     q = query.lower().strip()
-    now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
-    temp = weather.get("temperature", 28.0)
-    wind_spd = weather.get("wind_speed", 9.0)
-    wind_dir = weather.get("wind_direction", 140.0)
-    humidity = weather.get("relative_humidity", 58.0)
     cat, _ = get_aqi_category(current_aqi)
-
-    # 1. LIVE CITY AQI / CURRENT STATUS
-    if any(k in q for k in ["current", "now", "today", "status", "how is the air", "reading", "live aqi"]):
-        response = (
-            f"### 📍 Real-Time Air Quality Status: **{city_name}**\n\n"
-            f"- **Overall AQI:** **{current_aqi}** ({cat})\n"
-            f"- **Dominant Pollutant:** **{dominant_pollutant}** (Current Concentration: **{current_pm25} µg/m³**)\n"
-            f"- **Micro-Meteorology:** Ambient Temperature **{temp}°C**, Relative Humidity **{humidity}%**, Wind **{wind_spd} km/h** from **{round(wind_dir)}°**\n\n"
-            f"**Actionable Advisory:**\n"
-            f"{'⚠️ Air quality is degraded. Asthmatics and sensitive citizens should minimize prolonged outdoor exertion.' if current_aqi > 100 else '✅ Ambient air quality is acceptable for outdoor recreation and regular exercise.'}"
-        )
-        return {
-            "response": response,
-            "data_sources": [f"CPCB Reference Station ({city_name})", "Open-Meteo Synoptic Grid"],
-            "suggested_followups": [
-                "Why has pollution increased?",
-                "What is the expected AQI tomorrow?",
-                "Which neighbourhood has the cleanest air?",
-                "Can I go for an outdoor run right now?"
-            ],
-            "timestamp": datetime.utcnow()
-        }
-
-    # 2. SOURCE APPORTIONMENT / CAUSES OF POLLUTION
-    if any(k in q for k in ["why", "cause", "reason", "source", "contributor", "increase", "spike", "apportionment"]):
-        top_source = sources.get("dominant_source", "Vehicular Exhaust & Transport")
-        traffic_pct = sources.get("traffic_pct", 38.0)
-        dust_pct = sources.get("road_dust_pct", 24.0)
-        ind_pct = sources.get("industrial_pct", 18.0)
-        biomass_pct = sources.get("waste_biomass_pct", 12.0)
-        
-        response = (
-            f"### 🔍 Source Apportionment & Pollution Drivers: **{city_name}**\n\n"
-            f"Our multi-source Chemical Mass Balance (CMB) model indicates that particulate levels are primarily driven by **{top_source}** (~**{traffic_pct}%**).\n\n"
-            f"**Sectoral Contribution Breakdown:**\n"
-            f"1. 🚗 **Vehicular Emissions ({traffic_pct}%):** Internal combustion exhaust, idling congestion, and tailpipe aerosols.\n"
-            f"2. 🚜 **Resuspended Road Dust ({dust_pct}%):** Mechanical turbulence from heavy tires grinding unpaved road shoulders.\n"
-            f"3. 🏭 **Industrial Combustion ({ind_pct}%):** Boilers, brick kilns, and thermal combustion downwind.\n"
-            f"4. 🍂 **Biomass & Waste Burning ({biomass_pct}%):** Solid waste disposal, stubble clearing, and domestic biomass heating.\n\n"
-            f"**Atmospheric Dynamics:** Wind speed is currently **{wind_spd} km/h**. "
-            f"{'Low boundary-layer ventilation is trapping fine particulates close to the surface.' if wind_spd < 8 else 'Active wind currents are assisting regional horizontal dispersion.'}"
-        )
-        chart_data = {
-            "title": "Pollution Source Apportionment Likelihood",
-            "series": [
-                {"name": "Traffic", "value": traffic_pct},
-                {"name": "Road Dust", "value": dust_pct},
-                {"name": "Industrial", "value": ind_pct},
-                {"name": "Biomass", "value": biomass_pct},
-                {"name": "Domestic/Other", "value": sources.get("domestic_other_pct", 8.0)}
-            ]
-        }
-        return {
-            "response": response,
-            "data_sources": ["CPCB Source Attribution Framework", "WRF-Chem Regional Grid"],
-            "suggested_followups": [
-                "What happens if we reduce traffic by 30%?",
-                "What is the 24-hour forecast?",
-                "Which streets have the highest particulate density?"
-            ],
-            "chart_data": chart_data,
-            "timestamp": datetime.utcnow()
-        }
-
-    # 3. FORECAST / PREDICTION / TOMORROW
-    if any(k in q for k in ["forecast", "tomorrow", "future", "predict", "next", "hours", "will it rain", "weekend"]):
-        forecast_items = forecast.get("forecasts", [])
-        if forecast_items:
-            h6 = forecast_items[0]
-            h24 = forecast_items[2] if len(forecast_items) > 2 else forecast_items[-1]
-            h48 = forecast_items[3] if len(forecast_items) > 3 else h24
-            response = (
-                f"### 🔮 Predictive AI Multi-Horizon Forecast: **{city_name}**\n\n"
-                f"- **Next 6 Hours:** Projected AQI **{h6['predicted_aqi']}** ({h6['predicted_category']}) — Confidence: **{h6['confidence']}**\n"
-                f"- **Tomorrow (24 Hours):** Projected AQI **{h24['predicted_aqi']}** ({h24['predicted_category']}) — Confidence: **{h24['confidence']}**\n"
-                f"- **48 Hours Outlook:** Projected AQI **{h48['predicted_aqi']}** ({h48['predicted_category']})\n\n"
-                f"**SHAP Feature Attribution:**\n"
-                f"The gradient-boosted ensemble model attributes **~44%** of tomorrow's predicted variance to nighttime planetary boundary layer compression, "
-                f"and **~32%** to wind velocity changes ({wind_spd} km/h)."
-            )
-        else:
-            response = f"Forecast calculations for {city_name} are syncing with the numerical weather grid."
-            
-        return {
-            "response": response,
-            "data_sources": ["XGBoost + Random Forest Ensemble", "SHAP TreeExplainer", "Open-Meteo Hourly Grid"],
-            "suggested_followups": [
-                "Can I plan an outdoor run tomorrow morning?",
-                "Why will AQI change tomorrow?",
-                "Simulate a 30% traffic reduction scenario"
-            ],
-            "timestamp": datetime.utcnow()
-        }
-
-    # 4. HEALTH / MEDICAL / ASTHMA / PREGNANCY / CHILDREN / MASKS
-    if any(k in q for k in ["health", "safe", "pregnant", "pregnancy", "child", "children", "baby", "asthma", "copd", "heart", "lungs", "breathe", "cough", "mask", "n95"]):
-        response = (
-            f"### 🩺 Environmental Health Assessment for **{city_name}** (Current AQI: **{current_aqi}**)\n\n"
-            f"At an ambient level of **{current_aqi} AQI** ({cat}) with **{current_pm25} µg/m³ PM2.5**:\n\n"
-            f"**1. Vulnerable Populations (Children, Asthmatics, Elderly, Pregnant Women):**\n"
-            f"- **Alveolar Penetration:** Fine PM2.5 bypasses nasal cilia and enters pulmonary alveoli, crossing into the bloodstream.\n"
-            f"- Asthmatics should keep rescue bronchodilator inhalers accessible.\n"
-            f"- Expectant mothers should avoid congested traffic corridors to prevent maternal oxidative stress.\n\n"
-            f"**2. Mask & Respiratory Protection Guidance:**\n"
-            f"- **N95 / FFP2 Respirators:** Recommended. Filters $\ge$95% of 0.3 µm particles when properly sealed around the bridge of the nose.\n"
-            f"- **Surgical Masks / Cloth:** Provide only ~20–35% filtration for sub-micron PM2.5 due to lateral leakage; insufficient for toxic smog.\n\n"
-            f"**3. Physical Activity Advice:**\n"
-            f"- Limit prolonged outdoor high-intensity cardio between **08:00–10:30 AM** and **06:00–08:30 PM**."
-        )
-        return {
-            "response": response,
-            "data_sources": ["WHO Air Quality & Health Guidelines 2021", "Indian Council of Medical Research (ICMR)"],
-            "suggested_followups": [
-                "What is the best time for outdoor exercise?",
-                "How do air purifiers work?",
-                "What are the symptoms of PM2.5 exposure?"
-            ],
-            "timestamp": datetime.utcnow()
-        }
-
-    # 5. OUTDOOR EXERCISE / RUNNING / JOGGING / CYCLING
-    if any(k in q for k in ["exercise", "run", "running", "jog", "jogging", "walk", "walking", "cycling", "bike", "sports"]):
-        response = (
-            f"### 🏃 Activity & Workout Advisory: **{city_name}**\n\n"
-            f"During strenuous cardiovascular workouts, your minute ventilation rate increases from **6 L/min to over 60–90 L/min**, "
-            f"multiplying your particulate intake by **10× to 15×**.\n\n"
-            f"- **Current Suitability:** {'⚠️ Caution Advised for intense cardio.' if current_aqi > 120 else '✅ Favorable for outdoor exercise.'}\n"
-            f"- **Best Diurnal Window:** **06:00 – 07:30 AM** (before commuter traffic builds up) or **02:30 – 04:30 PM** (when solar convection dilutes surface stagnation).\n"
-            f"- **Worst Window:** **08:00 – 10:30 AM** and **06:00 – 08:30 PM** (rush-hour vehicular exhaust peaks).\n"
-            f"- **Route Choice:** Prefer secondary residential corridors or vegetative tree parks over main highway roads to cut particulate intake by ~28%."
-        )
-        return {
-            "response": response,
-            "data_sources": ["UrbanAir AI Physiological Respiratory Model", "Diurnal Dispersion Profiler"],
-            "suggested_followups": [
-                "Use the Outdoor Activity Planner",
-                "Recommend a clean low-exposure route",
-                "Log this activity in Personal Exposure"
-            ],
-            "timestamp": datetime.utcnow()
-        }
-
-    # 6. POLLUTANTS SCIENCE (PM2.5, PM10, NO2, SO2, OZONE, CO, VOCs)
-    if any(k in q for k in ["pm2.5", "pm10", "particulate", "no2", "so2", "ozone", "o3", "carbon monoxide", "voc", "pollutant"]):
-        response = (
-            f"### 🧪 Atmospheric Chemistry & Pollutant Guide\n\n"
-            f"- **PM2.5 (Fine Particulates, <2.5 µm):** Current: **{current_pm25} µg/m³**. Generated from combustion, vehicles, and industrial fuel. Can penetrate deep into the lungs and bloodstream.\n"
-            f"- **PM10 (Coarse Dust, 2.5–10 µm):** Originates from road dust, construction, and mechanical abrasion. Affects upper airways.\n"
-            f"- **NO2 (Nitrogen Dioxide):** Primarily emitted from motor vehicle engines and power stations. Causes airway inflammation and acts as a precursor to ground-level ozone.\n"
-            f"- **O3 (Ground-Level Ozone):** Formed via photochemical reaction between NOx and VOCs under intense solar radiation. A powerful respiratory irritant.\n"
-            f"- **SO2 (Sulfur Dioxide):** Emitted from sulfur-bearing fossil fuels (coal, diesel). Precursor to acid rain and secondary sulfate aerosols.\n\n"
-            f"**CPCB / WHO Comparison:** WHO recommended 24-hour limit for PM2.5 is **15 µg/m³**, while India's National Ambient Air Quality Standard (NAAQS) limit is **60 µg/m³**."
-        )
-        return {
-            "response": response,
-            "data_sources": ["Central Pollution Control Board (CPCB) Standards", "WHO Global Air Quality Guidelines"],
-            "suggested_followups": [
-                "What is the difference between PM2.5 and PM10?",
-                "What is temperature inversion?",
-                "How do air purifiers remove PM2.5?"
-            ],
-            "timestamp": datetime.utcnow()
-        }
-
-    # 7. AIR PURIFIERS / HEPA / INDOOR AIR QUALITY / PLANTS
-    if any(k in q for k in ["purifier", "hepa", "filter", "cadr", "indoor", "room", "plant", "plants", "clean air inside"]):
-        response = (
-            f"### 🏠 Indoor Air Quality & Purification Guide\n\n"
-            f"Outdoor ambient air in **{city_name}** ({current_aqi} AQI) infiltrates indoor rooms through windows, doors, and building envelope gaps at ~0.5 to 1.5 air changes per hour.\n\n"
-            f"**1. What Works:**\n"
-            f"- **True HEPA (H13/H14):** Mechanically traps **99.97%** of particles down to 0.3 µm through diffusion, interception, and impaction.\n"
-            f"- **Activated Carbon Filter:** Essential for absorbing chemical fumes, VOCs, formaldehyde, and combustion odors that HEPA cannot capture.\n"
-            f"- **CADR (Clean Air Delivery Rate):** Ensure your purifier's CADR is rated for at least **2/3 of your room's floor area** in square feet.\n\n"
-            f"**2. What Doesn't Work (Myths):**\n"
-            f"- **Indoor Houseplants:** While plants absorb trace VOCs in closed laboratory chambers, in real homes their effective CADR is under 1% of a mechanical purifier.\n"
-            f"- **Ionizers / Ozone Generators:** Avoid purifiers that produce ozone as a byproduct, as ozone causes bronchial constriction."
-        )
-        return {
-            "response": response,
-            "data_sources": ["ASHRAE Indoor Air Quality Guidelines", "EPA Residential Air Cleaners Guide"],
-            "suggested_followups": [
-                "Check Indoor vs Outdoor Air Quality Monitor",
-                "When should I open my windows?",
-                "What is the PM2.5 level right now?"
-            ],
-            "timestamp": datetime.utcnow()
-        }
-
-    # 8. METEOROLOGY / TEMPERATURE INVERSION / WINTER SMOG / WEATHER
-    if any(k in q for k in ["inversion", "winter", "weather", "temperature", "wind", "smog", "fog", "rain", "stagnation", "season"]):
-        response = (
-            f"### ⛅ Atmospheric Physics & Meteorological Influence in **{city_name}**\n\n"
-            f"- **Temperature Inversion:** Normal atmosphere cools with altitude, allowing warm surface air to rise and carry pollutants upward. In winter or calm nights, the ground cools rapidly, trapping a layer of cold air beneath warm air aloft like a lid.\n"
-            f"- **Planetary Boundary Layer (PBL):** Drops from **1,500m** in hot summer afternoons down to **200–300m** in winter mornings, compressing emissions into a fraction of the air volume.\n"
-            f"- **Wind Dispersion:** Current wind in {city_name} is **{wind_spd} km/h** from **{round(wind_dir)}°**. Speeds below 8 km/h lead to severe horizontal stagnation.\n"
-            f"- **Hygroscopic Growth:** High humidity ({humidity}%) causes aerosol particles to absorb water vapor, swelling in physical size and reducing visual range (haze)."
-        )
-        return {
-            "response": response,
-            "data_sources": ["Atmospheric Boundary Layer Physics Model", "Open-Meteo Synoptic Grid"],
-            "suggested_followups": [
-                "Why does pollution increase in winter?",
-                "What is the forecast for tomorrow?",
-                "Simulate scenario with higher wind speed"
-            ],
-            "timestamp": datetime.utcnow()
-        }
-
-    # 9. POLICY / NCAP / GRAP / REGULATIONS / GOVERNMENT
-    if any(k in q for k in ["grap", "ncap", "policy", "government", "regulation", "law", "fine", "ban", "odd-even", "measure"]):
-        response = (
-            f"### 🏛️ Environmental Regulations & Action Frameworks (India)\n\n"
-            f"**1. Graded Response Action Plan (GRAP):**\n"
-            f"- **Stage I (Poor, AQI 201–300):** Mechanized sweeping, water sprinkling, ban on open garbage burning.\n"
-            f"- **Stage II (Very Poor, AQI 301–400):** Diesel generator bans, enhanced parking fees, water sprinkling on roads.\n"
-            f"- **Stage III (Severe, AQI 401–450):** Strict ban on non-essential construction, restriction on BS-III petrol & BS-IV diesel cars.\n"
-            f"- **Stage IV (Severe+, AQI >450):** Entry ban on non-essential trucks, closure of schools, 50% work-from-home mandate.\n\n"
-            f"**2. National Clean Air Programme (NCAP):**\n"
-            f"Targets 40% reduction in PM concentrations across 131 non-attainment cities by 2026."
-        )
-        return {
-            "response": response,
-            "data_sources": ["Central Pollution Control Board (CPCB) GRAP Guidelines", "Ministry of Environment, Forest & Climate Change (MoEFCC)"],
-            "suggested_followups": [
-                "What stage of GRAP is currently active?",
-                "What is the current AQI in Delhi?",
-                "Simulate a 50% construction cut scenario"
-            ],
-            "timestamp": datetime.utcnow()
-        }
-
-    # 10. NEIGHBOURHOODS / CITY COMPARISON / LOCATIONS
-    if any(k in q for k in ["neighbourhood", "area", "clean", "lowest", "compare", "place", "where", "delhi", "mumbai", "kolkata"]):
-        if neighbourhoods:
-            sorted_nb = sorted(neighbourhoods, key=lambda x: x.get("current_aqi", 999))
-            cleanest = sorted_nb[0]
-            worst = sorted_nb[-1]
-            response = (
-                f"### 🗺️ Spatial Air Quality Distribution: **{city_name}**\n\n"
-                f"- 🌿 **Cleanest Area:** **{cleanest['name']}** with AQI **{cleanest.get('current_aqi')}** "
-                f"(supported by {cleanest.get('green_cover_pct', 15)}% urban canopy cover).\n"
-                f"- ⚠️ **Highest Exposure:** **{worst['name']}** with AQI **{worst.get('current_aqi')}** "
-                f"(adjacent to major freight traffic & transit hubs).\n\n"
-                f"Exposure levels differ by up to **{round(worst.get('current_aqi', 0) - cleanest.get('current_aqi', 0))} AQI points** across city micro-zones."
-            )
-        else:
-            response = (
-                f"In **{city_name}**, air quality varies significantly between tree-lined residential corridors (lower particulate burden) "
-                f"and industrial bypass highways where diesel exhaust dominates."
-            )
-        return {
-            "response": response,
-            "data_sources": ["Urban Digital Twin Spatial Grid", "Reference Station Telemetry"],
-            "suggested_followups": [
-                "Suggest a lower-exposure route",
-                "Check Air Quality Equity Index",
-                "What is the 24-hour forecast?"
-            ],
-            "timestamp": datetime.utcnow()
-        }
-
-    # 11. GENERAL CONVERSATION / DEFINITIONS / ANY OPEN-ENDED QUESTION
-    response = (
-        f"### 💡 Environmental Intelligence Analyst for **{city_name}**\n\n"
-        f"Regarding your inquiry about *\"{query}\"*:\n\n"
-        f"In **{city_name}**, ambient air quality is currently **{current_aqi} AQI** ({cat}) with **{current_pm25} µg/m³ PM2.5**. "
-        f"Atmospheric dispersion is governed by **{wind_spd} km/h** winds and **{humidity}%** relative humidity.\n\n"
-        f"**Key Insights:**\n"
-        f"- Fine particulates ($PM_{2.5}$) and gaseous precursors ($NO_x$, $SO_2$) remain the primary environmental factors determining urban atmospheric quality.\n"
-        f"- You can connect an external **Google Gemini API Key** or **OpenAI API Key** via the ⚙️ Settings button above to unlock unbounded generative LLM reasoning for any open-domain topic.\n"
-        f"- I can also simulate policy scenarios, calculate personal inhaled doses, evaluate outdoor workout windows, or identify clean travel corridors."
-    )
-    return {
-        "response": response,
-        "data_sources": ["UrbanAir AI Multimodal Knowledge Core", "CPCB National Baseline Grid"],
-        "suggested_followups": [
-            "What is the current AQI?",
-            "Why has PM2.5 increased?",
-            "What is the expected AQI tomorrow?",
-            "How do air purifiers work?"
-        ],
-        "timestamp": datetime.utcnow()
+    ctx = {
+        "city": city_name,
+        "aqi": current_aqi,
+        "pm25": current_pm25,
+        "dominant": dominant_pollutant,
+        "cat": cat,
+        "temp": weather.get("temperature", 28.0),
+        "wind_spd": weather.get("wind_speed", 9.0),
+        "humidity": weather.get("relative_humidity", 58.0),
+        "neighbourhoods": neighbourhoods,
+        "forecast": forecast,
+        "sources": sources,
     }
+    for keywords, handler in _TOPIC_ROUTES:
+        if any(k in q for k in keywords):
+            return handler(ctx)
+
+    return _reply(
+        f"### Environmental Intelligence Analyst: **{city_name}**\n\n"
+        f"Ambient air quality is **{current_aqi} AQI** ({cat}) with **{current_pm25} ug/m3 PM2.5** "
+        f"(wind {ctx['wind_spd']} km/h, humidity {ctx['humidity']}%). "
+        f"Connect an API key in LLM Settings for unbounded queries, or ask about forecasts, sources, health, purifiers, or GRAP policy.",
+        ["UrbanAir AI Knowledge Core", "CPCB National Baseline Grid"],
+        ["What is the current AQI?", "Why has PM2.5 increased?", "How do air purifiers work?", "Explain temperature inversion"],
+    )

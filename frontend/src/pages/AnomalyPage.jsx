@@ -97,7 +97,7 @@ export default function AnomalyPage() {
                       <Flame className="w-5 h-5 text-rose-400" />
                     )}
                     <div>
-                      <h3 className="text-sm font-bold text-white">{a.station_name}</h3>
+                      <h2 className="text-sm font-bold text-white">{a.station_name}</h2>
                       <span className="text-[11px] text-slate-400">{a.anomaly_type}</span>
                     </div>
                   </div>

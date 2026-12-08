@@ -15,6 +15,7 @@ def sync_environmental_telemetry():
         logger.error(f"Error in telemetry scheduler: {e}")
 
 def start_scheduler():
+    """Register periodic telemetry synchronization job and start the scheduler."""
     if not scheduler.running:
         scheduler.add_job(
             sync_environmental_telemetry,
@@ -26,5 +27,6 @@ def start_scheduler():
         logger.info("Background environmental data sync scheduler started.")
 
 def stop_scheduler():
+    """Shut down background scheduler cleanly on application exit."""
     if scheduler.running:
         scheduler.shutdown()

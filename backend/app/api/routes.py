@@ -6,6 +6,7 @@ router = APIRouter(prefix="/routes", tags=["Exposure-Aware Route Recommendation"
 
 @router.post("/recommend", response_model=RouteResponse)
 def get_route_recommendation(req: RouteRequest):
+    """Compare arterial, balanced, and green low-exposure travel routes between coordinates."""
     result = optimize_exposure_routes(
         origin_lat=req.origin_lat,
         origin_lon=req.origin_lon,

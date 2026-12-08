@@ -1,22 +1,27 @@
-from fastapi import APIRouter, Depends, Query
+"""Air quality live telemetry, supported cities/states overview, and CPCB index calculation."""
+
+import logging
+from typing import Any, Dict, List
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from typing import Dict, Any, List
 from app.database import get_db
-from app.models.entities import City, MonitoringStation, PollutantReading
+from app.models.entities import City, MonitoringStation
 from app.services.aqi_calculator import calculate_composite_aqi, calculate_sub_index, get_aqi_category
 from app.services.external_data import fetch_waqi_feed
-from app.utils.db_helpers import get_city_or_default, get_latest_readings_by_station
-from datetime import datetime
+from app.utils.db_helpers import build_waqi_station_entry, get_city_or_default, get_latest_readings_by_station
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/aqi", tags=["Air Quality Readings & Standards"])
+
 
 @router.get("/live")
 async def get_live_aqi(city: str = "Kharagpur", db: Session = Depends(get_db)):
+    """Return live station readings and WAQI reference telemetry for a target city."""
     city_obj = get_city_or_default(db, city)
     stations = db.query(MonitoringStation).filter(MonitoringStation.city_id == city_obj.id).all()
     latest_map = get_latest_readings_by_station(db, [s.id for s in stations])
-    results = []
-    
+    results: List[Dict[str, Any]] = []
+
     for s in stations:
         reading = latest_map.get(s.id)
         if reading:
@@ -38,49 +43,35 @@ async def get_live_aqi(city: str = "Kharagpur", db: Session = Depends(get_db)):
                     "so2": {"value": reading.so2, "unit": "µg/m³"},
                     "co": {"value": reading.co, "unit": "mg/m³"},
                     "o3": {"value": reading.o3, "unit": "µg/m³"},
-                    "nh3": {"value": reading.nh3, "unit": "µg/m³"}
-                }
+                    "nh3": {"value": reading.nh3, "unit": "µg/m³"},
+                },
             })
-            
-    # Include live WAQI feed if available
-    waqi = await fetch_waqi_feed(city_obj.latitude, city_obj.longitude)
-    if waqi and waqi.get("aqi") is not None:
-        try:
-            waqi_aqi = float(waqi.get("aqi"))
-            iaqi = waqi.get("iaqi", {})
-            cat, _ = get_aqi_category(waqi_aqi)
-            geo = waqi.get("city", {}).get("geo", [city_obj.latitude, city_obj.longitude])
-            results.insert(0, {
-                "station_name": f"{waqi.get('city', {}).get('name', 'WBPCB CAAQMS')} (Live WBPCB/CPCB)",
-                "station_code": f"WAQI_{waqi.get('idx', 'LIVE')}",
-                "lat": float(geo[0]),
-                "lon": float(geo[1]),
-                "source": "WBPCB / CPCB Official Station via WAQI",
-                "timestamp": datetime.utcnow(),
-                "aqi": waqi_aqi,
-                "category": cat,
-                "dominant_pollutant": str(waqi.get("dominentpol", "pm25")).upper(),
-                "confidence": "HIGH (Live Certified Station)",
-                "pollutants": {
-                    "pm25": {"value": float(iaqi.get("pm25", {}).get("v", round(waqi_aqi * 0.55, 1))), "unit": "µg/m³"},
-                    "pm10": {"value": float(iaqi.get("pm10", {}).get("v", round(waqi_aqi * 0.85, 1))), "unit": "µg/m³"},
-                    "no2": {"value": float(iaqi.get("no2", {}).get("v", 18.0)), "unit": "µg/m³"},
-                    "so2": {"value": float(iaqi.get("so2", {}).get("v", 8.0)), "unit": "µg/m³"},
-                    "co": {"value": float(iaqi.get("co", {}).get("v", 1.1)), "unit": "mg/m³"},
-                    "o3": {"value": float(iaqi.get("o3", {}).get("v", 32.0)), "unit": "µg/m³"},
-                    "nh3": {"value": 15.0, "unit": "µg/m³"}
-                }
-            })
-        except Exception:
-            pass
 
-    # City-wide average
-    if results:
-        avg_aqi = round(sum(r["aqi"] for r in results) / len(results), 1)
-        cat, _ = get_aqi_category(avg_aqi)
-    else:
-        avg_aqi, cat = 110.0, "Moderate"
-        
+    waqi = await fetch_waqi_feed(city_obj.latitude, city_obj.longitude)
+    try:
+        entry = build_waqi_station_entry(waqi, city_obj)
+        if entry:
+            results.insert(0, {
+                "station_name": entry["station_name"],
+                "station_code": entry["station_code"],
+                "lat": entry["lat"],
+                "lon": entry["lon"],
+                "source": entry["source"],
+                "timestamp": entry["timestamp"],
+                "aqi": entry["aqi"],
+                "category": entry["category"],
+                "dominant_pollutant": entry["dominant_pollutant"],
+                "confidence": entry["confidence"],
+                "pollutants": {
+                    k: {"value": entry[k], "unit": "mg/m³" if k == "co" else "µg/m³"}
+                    for k in ("pm25", "pm10", "no2", "so2", "co", "o3", "nh3")
+                },
+            })
+    except (TypeError, ValueError) as exc:
+        logger.warning("Failed to parse live WAQI reading: %s", exc)
+
+    avg_aqi = round(sum(r["aqi"] for r in results) / len(results), 1) if results else 110.0
+    cat, _ = get_aqi_category(avg_aqi)
     return {
         "city": city_obj.name,
         "state": city_obj.state,
@@ -89,11 +80,13 @@ async def get_live_aqi(city: str = "Kharagpur", db: Session = Depends(get_db)):
         "average_category": cat,
         "confidence": "HIGH (Continuous CAAQMS Verification)",
         "stations_reporting": len(results),
-        "readings": results
+        "readings": results,
     }
+
 
 @router.get("/cities")
 def get_supported_cities(db: Session = Depends(get_db)):
+    """List all active cities along with batched average AQI and station counts."""
     cities = db.query(City).filter(City.is_active == True).all()
     all_stations = db.query(MonitoringStation).all()
     stations_by_city: Dict[int, List[MonitoringStation]] = {}
@@ -101,7 +94,6 @@ def get_supported_cities(db: Session = Depends(get_db)):
         stations_by_city.setdefault(st.city_id, []).append(st)
 
     latest_map = get_latest_readings_by_station(db, [st.id for st in all_stations])
-
     out = []
     for c in cities:
         c_stations = stations_by_city.get(c.id, [])
@@ -117,27 +109,28 @@ def get_supported_cities(db: Session = Depends(get_db)):
             "zoom": c.zoom_level,
             "station_count": len(c_stations),
             "current_aqi": city_aqi,
-            "category": cat
+            "category": cat,
         })
     return out
 
+
 @router.get("/states")
 def get_supported_states(db: Session = Depends(get_db)):
-    """Return all Indian states with cities count and state-level average AQI."""
+    """Return all Indian states with cities count and city directory."""
     cities = db.query(City).filter(City.is_active == True).all()
-    states_dict = {}
+    states_dict: Dict[str, Dict[str, Any]] = {}
     for c in cities:
         st = c.state or "Other"
         if st not in states_dict:
             states_dict[st] = {"state": st, "city_count": 0, "cities": []}
         states_dict[st]["city_count"] += 1
         states_dict[st]["cities"].append({"id": c.id, "name": c.name, "lat": c.latitude, "lon": c.longitude})
-    
     return sorted(list(states_dict.values()), key=lambda x: x["state"])
+
 
 @router.get("/india-overview")
 def get_india_air_quality_overview(db: Session = Depends(get_db)):
-    """Return all nationwide cities with coordinates and current AQI for nationwide map visualization."""
+    """Return all nationwide cities with coordinates and latest AQI for map markers."""
     cities = db.query(City).filter(City.is_active == True).all()
     all_stations = db.query(MonitoringStation).all()
     stations_by_city: Dict[int, List[MonitoringStation]] = {}
@@ -145,7 +138,6 @@ def get_india_air_quality_overview(db: Session = Depends(get_db)):
         stations_by_city.setdefault(st.city_id, []).append(st)
 
     latest_map = get_latest_readings_by_station(db, [st.id for st in all_stations])
-
     results = []
     for c in cities:
         c_stations = stations_by_city.get(c.id, [])
@@ -162,9 +154,10 @@ def get_india_air_quality_overview(db: Session = Depends(get_db)):
             "aqi": aqi_val,
             "category": cat,
             "dominant": latest.dominant_pollutant if latest else "PM2.5",
-            "pm25": latest.pm25 if latest else round(aqi_val * 0.55, 1)
+            "pm25": latest.pm25 if latest else round(aqi_val * 0.55, 1),
         })
     return results
+
 
 @router.post("/calculate")
 def compute_aqi_endpoint(readings: Dict[str, float]):
@@ -181,5 +174,5 @@ def compute_aqi_endpoint(readings: Dict[str, float]):
         "dominant_pollutant": dominant,
         "category": category,
         "sub_indices": sub_indices,
-        "standard": "Central Pollution Control Board (CPCB) India National Air Quality Index"
+        "standard": "Central Pollution Control Board (CPCB) India National Air Quality Index",
     }

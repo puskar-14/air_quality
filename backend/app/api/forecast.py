@@ -11,6 +11,7 @@ router = APIRouter(prefix="/forecast", tags=["Pollution Early-Warning & Explaina
 
 @router.get("", response_model=ForecastResponse)
 async def get_forecast(city: str = "Kharagpur", db: Session = Depends(get_db)):
+    """Generate 6h, 12h, 24h, and 48h pollutant forecasts with SHAP explainability vectors."""
     city_obj = get_city_or_default(db, city)
         
     weather = await fetch_realtime_weather(city_obj.latitude, city_obj.longitude)

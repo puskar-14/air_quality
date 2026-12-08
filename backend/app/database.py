@@ -24,6 +24,7 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 def get_db():
+    """Yield a scoped SQLAlchemy database session and close it after request completion."""
     db = SessionLocal()
     try:
         yield db

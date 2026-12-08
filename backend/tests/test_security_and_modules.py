@@ -10,6 +10,7 @@ from app.main import app
 from app.database import SessionLocal
 from app.models.entities import User, IndoorReading
 from app.config import settings
+from app.utils.db_helpers import build_waqi_station_entry
 
 
 def test_security_headers_and_cors():
@@ -21,6 +22,7 @@ def test_security_headers_and_cors():
         assert resp.headers.get("x-content-type-options") == "nosniff"
         assert resp.headers.get("x-frame-options") == "DENY"
         assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+        assert resp.headers.get("x-permitted-cross-domain-policies") == "none"
         assert resp.headers.get("access-control-allow-origin") == "http://localhost:5173"
 
 
@@ -211,16 +213,60 @@ def test_planner_chat_aqi_and_all_remaining_endpoints():
             resp = client.get(path)
             assert resp.status_code == 200, f"{path} failed with {resp.status_code}"
 
-        # Injection attempt in LLM save-key must be rejected
+        # Save-key must require admin authentication and reject non-admin/injection payloads
+        unauth_key = client.post(
+            "/api/v1/chat/save-key",
+            json={"provider": "gemini", "api_key": "AIzaSyTestDummyKey123456789"},
+        )
+        assert unauth_key.status_code == 401
+
+        citizen_login = client.post(
+            "/api/v1/auth/login",
+            json={"username": "citizen", "password": "citizen123"},
+        )
+        assert citizen_login.status_code == 200
+        citizen_token = citizen_login.json()["access_token"]
+        forbidden_key = client.post(
+            "/api/v1/chat/save-key",
+            headers={"Authorization": f"Bearer {citizen_token}"},
+            json={"provider": "gemini", "api_key": "AIzaSyTestDummyKey123456789"},
+        )
+        assert forbidden_key.status_code == 403
+
+        admin_login = client.post(
+            "/api/v1/auth/login",
+            json={"username": "admin", "password": "admin123"},
+        )
+        assert admin_login.status_code == 200
+        admin_token = admin_login.json()["access_token"]
         bad_key = client.post(
             "/api/v1/chat/save-key",
+            headers={"Authorization": f"Bearer {admin_token}"},
             json={"provider": "gemini", "api_key": 'bad"\nINJECTED=true'},
         )
         assert bad_key.status_code == 400
 
+        # Invalid geographic coordinates must be rejected with 422
+        bad_route = client.post(
+            "/api/v1/routes/recommend",
+            json={"origin_lat": 120.0, "origin_lon": 87.3, "dest_lat": 22.3, "dest_lon": 87.3},
+        )
+        assert bad_route.status_code == 422
+
+        # Shared WAQI formatting helper
+        from types import SimpleNamespace
+        waqi_item = build_waqi_station_entry(
+            {"idx": 42, "aqi": 135, "dominentpol": "pm25", "city": {"name": "Test Station", "geo": [22.3, 87.3]}, "iaqi": {"pm25": {"v": 65.0}}},
+            SimpleNamespace(latitude=22.335, longitude=87.315),
+        )
+        assert waqi_item["station_code"] == "WAQI_42"
+        assert waqi_item["aqi"] == 135.0
+        assert waqi_item["category"] == "Moderate"
+        assert waqi_item["pm25"] == 65.0
+
         chat_resp = client.post(
             "/api/v1/chat",
-            json={"query": "Explain temperature inversion", "city_name": "Kharagpur"},
+            json={"query": "Explain temperature inversion", "city_name": "Kharagpur", "provider": "gemini"},
         )
         assert chat_resp.status_code == 200
         assert "inversion" in chat_resp.json()["response"].lower()

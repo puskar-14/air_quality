@@ -300,13 +300,14 @@ export default function SmartRoutesPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
           {/* Origin Input (Col 5) */}
           <div className="relative lg:col-span-5">
-            <label className="text-[11px] font-bold text-white mb-1 flex items-center gap-1">
+            <label htmlFor="route-origin-input" className="text-[11px] font-bold text-white mb-1 flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-emerald-400" />
               Starting Point (Origin):
             </label>
             <div className="flex items-center gap-2 bg-dark-bg border border-dark-border rounded-xl px-3 py-2.5 focus-within:border-brand-500 focus-within:ring-1 focus-within:ring-brand-500/30 transition-all shadow-inner">
-              <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+              <MapPin className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
               <input
+                id="route-origin-input"
                 type="text"
                 value={originText}
                 onChange={(e) => {
@@ -373,13 +374,14 @@ export default function SmartRoutesPage() {
 
           {/* Destination Input (Col 4) */}
           <div className="relative lg:col-span-4">
-            <label className="text-[11px] font-bold text-white mb-1 flex items-center gap-1">
+            <label htmlFor="route-dest-input" className="text-[11px] font-bold text-white mb-1 flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-rose-500" />
               Ending Point (Destination):
             </label>
             <div className="flex items-center gap-2 bg-dark-bg border border-dark-border rounded-xl px-3 py-2.5 focus-within:border-brand-500 focus-within:ring-1 focus-within:ring-brand-500/30 transition-all shadow-inner">
-              <MapPin className="w-4 h-4 text-rose-400 shrink-0" />
+              <MapPin className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
               <input
+                id="route-dest-input"
                 type="text"
                 value={destText}
                 onChange={(e) => {

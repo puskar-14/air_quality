@@ -41,6 +41,7 @@ def get_city_baseline_aqi(city_name: str, db: Session) -> float:
 
 @router.post("/activity", response_model=OutdoorActivityPlanResponse)
 def plan_outdoor_activity(req: OutdoorActivityPlanRequest, db: Session = Depends(get_db)):
+    """Evaluate 6 diurnal time windows for outdoor activity suitability in a city."""
     city_name = req.city or "Kharagpur"
     base_aqi = get_city_baseline_aqi(city_name, db)
     
@@ -118,6 +119,7 @@ def plan_outdoor_activity(req: OutdoorActivityPlanRequest, db: Session = Depends
 
 @router.post("/event")
 def plan_outdoor_event(req: EventPlanRequest, db: Session = Depends(get_db)):
+    """Evaluate environmental suitability and generate dust protocols for large gatherings."""
     city_name = req.city or "Kharagpur"
     base_aqi = get_city_baseline_aqi(city_name, db)
     

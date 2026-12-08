@@ -10,6 +10,7 @@ router = APIRouter(prefix="/equity", tags=["Air Quality Equity Index"])
 
 @router.get("")
 def get_equity_index(city: str = "Kharagpur", db: Session = Depends(get_db)):
+    """Compute Air Quality Equity Index (AQEI) rankings across neighbourhoods in a city."""
     city_obj = get_city_or_default(db, city)
         
     neighbourhoods = db.query(Neighbourhood).filter(Neighbourhood.city_id == city_obj.id).all()

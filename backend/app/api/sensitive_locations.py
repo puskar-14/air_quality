@@ -8,6 +8,7 @@ router = APIRouter(prefix="/sensitive-locations", tags=["Sensitive Location Prot
 
 @router.get("")
 def get_sensitive_locations(city: str = "Kharagpur", db: Session = Depends(get_db)):
+    """List schools, colleges, hospitals, and parks under active air quality surveillance."""
     city_obj = get_city_or_default(db, city)
         
     locations = db.query(SensitiveLocation).filter(SensitiveLocation.city_id == city_obj.id).all()

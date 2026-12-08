@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { getExposureSummary, recordExposure, deleteExposureRecord, getLiveAqi } from '../api/client';
 import { BREATHING_RATES, calculateExposureDose } from '../utils/aqiUtils';
+import { formatIndianDateTime } from '../utils/formatters';
 import { 
   User, Activity, Clock, ShieldCheck, Plus, CheckCircle2, 
   TrendingDown, Trash2, MapPin, Wind, Sparkles, Filter, 
@@ -147,21 +148,7 @@ export default function PersonalExposurePage() {
     return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">LOW</span>;
   };
 
-  const formatDate = (dateStr) => {
-    if (!dateStr) return 'Recent';
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString('en-IN', {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true
-      });
-    } catch {
-      return dateStr;
-    }
-  };
+  const formatDate = (dateStr) => formatIndianDateTime(dateStr, false);
 
   return (
     <div className="space-y-6 max-w-[1600px] mx-auto text-white">
@@ -371,13 +358,14 @@ export default function PersonalExposurePage() {
 
             <form onSubmit={handleLogActivity} className="space-y-3.5 text-xs mt-3.5">
               <div>
-                <label className="text-white block mb-1 font-semibold flex items-center justify-between">
+                <label htmlFor="exposure-activity-select" className="text-white block mb-1 font-semibold flex items-center justify-between">
                   <span>Activity Type</span>
                   <span className="text-[10px] text-[#9DC4B5] font-mono">
                     Rate: {breathingRates[activityType]}x breathing
                   </span>
                 </label>
                 <select
+                  id="exposure-activity-select"
                   value={activityType}
                   onChange={(e) => setActivityType(e.target.value)}
                   className="w-full bg-dark-bg border border-dark-border rounded-xl p-2.5 text-white font-medium focus:outline-none focus:border-brand-500"
@@ -391,7 +379,7 @@ export default function PersonalExposurePage() {
               </div>
 
               <div>
-                <label className="text-white block mb-1 font-semibold flex items-center justify-between">
+                <label htmlFor="exposure-duration-input" className="text-white block mb-1 font-semibold flex items-center justify-between">
                   <span>Duration (Minutes)</span>
                   <div className="flex gap-1 text-[10px]">
                     <button type="button" onClick={() => setDuration(Math.max(5, duration - 15))} className="px-1.5 py-0.5 bg-dark-bg border border-dark-border rounded hover:bg-brand-500/20 text-[#9DC4B5]">-15m</button>
@@ -399,6 +387,7 @@ export default function PersonalExposurePage() {
                   </div>
                 </label>
                 <input
+                  id="exposure-duration-input"
                   type="number"
                   min="5"
                   max="480"
@@ -411,10 +400,11 @@ export default function PersonalExposurePage() {
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="text-white block mb-1 font-semibold">
+                  <label htmlFor="exposure-pm25-input" className="text-white block mb-1 font-semibold">
                     Ambient PM2.5 (µg/m³)
                   </label>
                   <input
+                    id="exposure-pm25-input"
                     type="number"
                     min="5"
                     max="999"
@@ -424,8 +414,9 @@ export default function PersonalExposurePage() {
                   />
                 </div>
                 <div>
-                  <label className="text-white block mb-1 font-semibold">Location</label>
+                  <label htmlFor="exposure-location-input" className="text-white block mb-1 font-semibold">Location</label>
                   <input
+                    id="exposure-location-input"
                     type="text"
                     value={locationName}
                     onChange={(e) => setLocationName(e.target.value)}
@@ -540,8 +531,8 @@ export default function PersonalExposurePage() {
         {/* Table View */}
         {filteredRecords.length === 0 ? (
           <div className="py-12 text-center space-y-3 bg-dark-bg/50 rounded-xl border border-dashed border-dark-border">
-            <Footprints className="w-10 h-10 text-brand-400 mx-auto opacity-60" />
-            <h4 className="text-sm font-bold text-white">No Exposure Logs Found</h4>
+            <Footprints className="w-10 h-10 text-brand-400 mx-auto opacity-60" aria-hidden="true" />
+            <h3 className="text-sm font-bold text-white">No Exposure Logs Found</h3>
             <p className="text-xs text-[#e5f3ed] max-w-md mx-auto">
               {searchFilter || filterType !== 'ALL'
                 ? 'No activities match your current filter. Try clearing your search.'

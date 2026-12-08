@@ -46,6 +46,7 @@ def get_reports(
     city: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
+    """List citizen pollution reports optionally filtered by status or city."""
     query = db.query(CitizenReport)
     if status and status.strip():
         query = query.filter(CitizenReport.status == status.strip())
@@ -68,6 +69,7 @@ async def submit_report(
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional)
 ):
+    """Submit a new citizen pollution incident report with optional AI vision verification."""
     ai_class = "Unverified Incident Report"
     ai_conf = 0.50
     severity = "MEDIUM"
@@ -128,6 +130,7 @@ def update_report_status(
     admin_notes: Optional[str] = Query(None, max_length=500),
     db: Session = Depends(get_db)
 ):
+    """Update triage lifecycle status and officer dispatch notes for an incident report."""
     normalized_status = status.strip().upper()
     if normalized_status not in ALLOWED_STATUSES:
         raise HTTPException(
@@ -149,6 +152,7 @@ def update_report_status(
 
 @router.delete("/reports/{report_id}")
 def delete_report(report_id: int, db: Session = Depends(get_db)):
+    """Delete a citizen incident report by ID."""
     report = db.query(CitizenReport).filter(CitizenReport.id == report_id).first()
     if not report:
         raise HTTPException(status_code=404, detail="Citizen report not found")

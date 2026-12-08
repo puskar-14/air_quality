@@ -10,6 +10,7 @@ router = APIRouter(prefix="/anomalies", tags=["Pollution Anomaly Detection"])
 
 @router.get("")
 def get_anomalies(city: str = "Kharagpur", db: Session = Depends(get_db)):
+    """Evaluate active monitoring stations for statistical surges and sensor sanity violations."""
     city_obj = get_city_or_default(db, city)
         
     stations = db.query(MonitoringStation).filter(MonitoringStation.city_id == city_obj.id).all()

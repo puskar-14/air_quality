@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { getLiveAqi, searchLocations, inspectLocation } from '../api/client';
+import { useLocationSearch } from '../hooks/useLocationSearch';
 import AQIBadge from '../components/AQIBadge';
 import ConfidencePill from '../components/ConfidencePill';
 import { 
@@ -23,10 +24,15 @@ export default function LiveAqiPage() {
   const [loading, setLoading] = useState(true);
 
   // Search & Filter States
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
+  const {
+    searchQuery,
+    setSearchQuery,
+    searchResults,
+    isSearching,
+    dropdownOpen: searchDropdownOpen,
+    setDropdownOpen: setSearchDropdownOpen,
+    clearSearch,
+  } = useLocationSearch(cities, 280);
   const [inspectedStation, setInspectedStation] = useState(null);
   const [stationFilterQuery, setStationFilterQuery] = useState('');
 
@@ -42,58 +48,6 @@ export default function LiveAqiPage() {
       .catch((err) => console.error('Error fetching live AQI:', err))
       .finally(() => setLoading(false));
   }, [selectedCity, lastRefreshed]);
-
-  // Debounced Search Suggestions (Combines local cities + global geocoding)
-  useEffect(() => {
-    if (!searchQuery || searchQuery.trim().length < 2) {
-      setSearchResults([]);
-      return;
-    }
-
-    const timer = setTimeout(async () => {
-      setIsSearching(true);
-      try {
-        const queryLower = searchQuery.toLowerCase().trim();
-
-        // 1. Match local seeded cities
-        const localMatches = (cities || [])
-          .filter(c => c.name.toLowerCase().includes(queryLower) || (c.state && c.state.toLowerCase().includes(queryLower)))
-          .slice(0, 5)
-          .map(c => ({
-            name: c.name,
-            state: c.state,
-            lat: c.lat,
-            lon: c.lon,
-            type: 'city',
-            display_name: `${c.name}, ${c.state || 'India'}`
-          }));
-
-        // 2. Query geo search API for towns, districts, stations
-        let remoteMatches = [];
-        try {
-          const geoRes = await searchLocations(searchQuery);
-          if (geoRes.data?.results) {
-            remoteMatches = geoRes.data.results
-              .filter(r => !localMatches.some(l => l.name.toLowerCase() === r.name.toLowerCase()))
-              .slice(0, 4)
-              .map(r => ({ ...r, type: 'geo' }));
-          }
-        } catch {
-          // fallback gracefully to local
-        }
-
-        const combined = [...localMatches, ...remoteMatches];
-        setSearchResults(combined);
-        setSearchDropdownOpen(combined.length > 0);
-      } catch (err) {
-        console.error('Search error:', err);
-      } finally {
-        setIsSearching(false);
-      }
-    }, 280);
-
-    return () => clearTimeout(timer);
-  }, [searchQuery, cities]);
 
   // Handle Location Selection from Autocomplete or Search Button
   const handleSelectLocation = async (item) => {
@@ -216,10 +170,11 @@ export default function LiveAqiPage() {
           {/* Main Search Input Form */}
           <form onSubmit={handleSearchSubmit} className="relative flex-1 w-full">
             <div className="flex items-center gap-2 bg-dark-bg border border-dark-border rounded-xl px-3.5 py-2.5 focus-within:border-brand-500 focus-within:ring-1 focus-within:ring-brand-500/40 transition-all shadow-inner">
-              <Search className="w-4 h-4 text-brand-400 shrink-0" />
+              <Search className="w-4 h-4 text-brand-400 shrink-0" aria-hidden="true" />
               <input
                 ref={searchInputRef}
                 type="text"
+                aria-label="Search station name, city, state, or area"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onFocus={() => { if (searchResults.length > 0) setSearchDropdownOpen(true); }}
@@ -227,20 +182,19 @@ export default function LiveAqiPage() {
                 className="w-full bg-transparent text-sm text-white placeholder:text-white/60 focus:outline-none"
               />
               {isSearching && (
-                <div className="w-4 h-4 border-2 border-brand-500 border-t-transparent rounded-full animate-spin shrink-0" />
+                <div aria-hidden="true" className="w-4 h-4 border-2 border-brand-500 border-t-transparent rounded-full animate-spin shrink-0" />
               )}
               {searchQuery && (
                 <button
                   type="button"
+                  aria-label="Clear search query"
                   onClick={() => {
-                    setSearchQuery('');
-                    setSearchResults([]);
+                    clearSearch();
                     setStationFilterQuery('');
-                    setSearchDropdownOpen(false);
                   }}
-                  className="text-white/70 hover:text-white p-0.5 rounded transition-colors"
+                  className="text-white/70 hover:text-white p-0.5 rounded transition-colors cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -329,9 +283,9 @@ export default function LiveAqiPage() {
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="text-base font-bold text-white">
+                  <h2 className="text-base font-bold text-white">
                     {inspectedStation.location?.name || searchQuery}
-                  </h3>
+                  </h2>
                   <AQIBadge aqi={inspectedStation.aqi} category={inspectedStation.category} size="sm" />
                 </div>
                 <p className="text-xs text-white/90 mt-0.5">
@@ -417,9 +371,10 @@ export default function LiveAqiPage() {
 
         {/* Filter within active city stations */}
         <div className="flex items-center gap-2">
-          <Filter className="w-3.5 h-3.5 text-brand-400" />
+          <Filter className="w-3.5 h-3.5 text-brand-400" aria-hidden="true" />
           <input
             type="text"
+            aria-label="Filter active stations by name or code"
             value={stationFilterQuery}
             onChange={(e) => setStationFilterQuery(e.target.value)}
             placeholder="Filter by station name or code..."
@@ -427,10 +382,12 @@ export default function LiveAqiPage() {
           />
           {stationFilterQuery && (
             <button
+              type="button"
+              aria-label="Clear station filter"
               onClick={() => setStationFilterQuery('')}
-              className="text-white/70 hover:text-white"
+              className="text-white/70 hover:text-white cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           )}
         </div>
@@ -446,8 +403,8 @@ export default function LiveAqiPage() {
         </div>
       ) : filteredStations.length === 0 ? (
         <div className="bg-dark-surface/60 border border-dark-border rounded-xl p-8 text-center space-y-3">
-          <div className="text-3xl">🔍</div>
-          <h3 className="text-base font-bold text-white">No monitoring stations matching "{stationFilterQuery || searchQuery}"</h3>
+          <div className="text-3xl" aria-hidden="true">🔍</div>
+          <h2 className="text-base font-bold text-white">No monitoring stations matching "{stationFilterQuery || searchQuery}"</h2>
           <p className="text-xs text-[#e5f3ed] max-w-md mx-auto">
             Try searching for a different station name or click the "Search Station" button above to query all-India CAAQMS networks.
           </p>

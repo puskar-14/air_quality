@@ -86,7 +86,7 @@ export default function SensitiveLocationsPage() {
                   {getCategoryIcon(loc.category)}
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">{loc.name}</h3>
+                  <h2 className="text-sm font-bold text-white">{loc.name}</h2>
                   <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
                     <span className="font-semibold text-slate-300">{loc.category}</span>
                     <span>•</span>

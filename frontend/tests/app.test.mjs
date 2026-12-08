@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { calculateExposureDose, getCpcbAqiCategory } from '../src/utils/aqiUtils.js';
+import { formatIndianDateTime } from '../src/utils/formatters.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -104,4 +105,25 @@ test('getCpcbAqiCategory maps all CPCB National AQI breakpoints correctly', () =
   assert.equal(getCpcbAqiCategory(240), 'Poor');
   assert.equal(getCpcbAqiCategory(360), 'Very Poor');
   assert.equal(getCpcbAqiCategory(450), 'Severe');
+});
+
+test('formatIndianDateTime formats valid timestamps and handles missing or invalid inputs', () => {
+  assert.equal(formatIndianDateTime(null), 'Recent');
+  assert.equal(formatIndianDateTime(''), 'Recent');
+  assert.equal(formatIndianDateTime('not-a-date'), 'not-a-date');
+  const formatted = formatIndianDateTime('2026-12-08T10:30:00Z');
+  assert.equal(typeof formatted, 'string');
+  assert.ok(formatted.length > 5 && formatted !== 'Recent');
+  const withYear = formatIndianDateTime('2026-12-08T10:30:00Z', true);
+  assert.match(withYear, /2026/);
+});
+
+test('Shared useLocationSearch hook and session-scoped LLM keys are wired properly', () => {
+  const navSrc = readFrontendFile('src/components/Navbar.jsx');
+  const liveSrc = readFrontendFile('src/pages/LiveAqiPage.jsx');
+  const chatSrc = readFrontendFile('src/pages/AirSenseChatPage.jsx');
+  assert.match(navSrc, /useLocationSearch/);
+  assert.match(liveSrc, /useLocationSearch/);
+  assert.match(chatSrc, /sessionStorage\.setItem\(['"]urbanair_llm_key['"]/);
+  assert.match(chatSrc, /htmlFor="llm-api-key-input"/);
 });

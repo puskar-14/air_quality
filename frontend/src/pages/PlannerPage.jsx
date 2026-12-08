@@ -125,6 +125,7 @@ export default function PlannerPage() {
 
               {/* Activity Type Selector */}
               <select
+                aria-label="Select outdoor activity type"
                 value={activityType}
                 onChange={(e) => setActivityType(e.target.value)}
                 className="bg-dark-bg border border-dark-border rounded-xl text-xs px-3 py-1.5 text-white font-semibold focus:outline-none focus:border-brand-500 cursor-pointer"
@@ -235,8 +236,9 @@ export default function PlannerPage() {
 
             <form onSubmit={handlePlanEvent} className="space-y-3.5 text-xs">
               <div>
-                <label className="text-white block mb-1 font-semibold">Event Title</label>
+                <label htmlFor="planner-event-title" className="text-white block mb-1 font-semibold">Event Title</label>
                 <input
+                  id="planner-event-title"
                   type="text"
                   value={eventName}
                   onChange={(e) => setEventName(e.target.value)}
@@ -247,8 +249,9 @@ export default function PlannerPage() {
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="text-white block mb-1 font-semibold">Venue Location</label>
+                  <label htmlFor="planner-venue" className="text-white block mb-1 font-semibold">Venue Location</label>
                   <input
+                    id="planner-venue"
                     type="text"
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
@@ -257,8 +260,9 @@ export default function PlannerPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-white block mb-1 font-semibold">Expected Attendees</label>
+                  <label htmlFor="planner-attendees" className="text-white block mb-1 font-semibold">Expected Attendees</label>
                   <input
+                    id="planner-attendees"
                     type="number"
                     min="100"
                     max="100000"
@@ -273,8 +277,9 @@ export default function PlannerPage() {
 
               <div className="grid grid-cols-3 gap-2.5">
                 <div>
-                  <label className="text-white block mb-1 font-semibold">Date</label>
+                  <label htmlFor="planner-date" className="text-white block mb-1 font-semibold">Date</label>
                   <input
+                    id="planner-date"
                     type="date"
                     value={eventDate}
                     onChange={(e) => setEventDate(e.target.value)}
@@ -283,8 +288,9 @@ export default function PlannerPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-white block mb-1 font-semibold">Start Hour</label>
+                  <label htmlFor="planner-start-hour" className="text-white block mb-1 font-semibold">Start Hour</label>
                   <select
+                    id="planner-start-hour"
                     value={startHour}
                     onChange={(e) => setStartHour(Number(e.target.value))}
                     className="w-full bg-dark-bg border border-dark-border rounded-xl p-2.5 text-white font-semibold focus:outline-none focus:border-brand-500 cursor-pointer"
@@ -299,8 +305,9 @@ export default function PlannerPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="text-white block mb-1 font-semibold">Duration</label>
+                  <label htmlFor="planner-duration" className="text-white block mb-1 font-semibold">Duration</label>
                   <select
+                    id="planner-duration"
                     value={durationHours}
                     onChange={(e) => setDurationHours(Number(e.target.value))}
                     className="w-full bg-dark-bg border border-dark-border rounded-xl p-2.5 text-white font-semibold focus:outline-none focus:border-brand-500 cursor-pointer"

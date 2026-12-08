@@ -46,6 +46,7 @@ def get_indoor_status(
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
+    """Compare persisted indoor readings against live outdoor city PM2.5 and return ventilation advice."""
     user_id = current_user.id if current_user else 1
     city_obj = get_city_or_default(db, city)
     metrics = get_city_live_metrics(db, city_obj.id) if city_obj else {"avg_pm25": 68.0}
@@ -103,6 +104,7 @@ def record_indoor(
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
+    """Persist an indoor microclimate sensor reading and compute updated ventilation guidance."""
     user_id = current_user.id if current_user else 1
     city_obj = get_city_or_default(db, data.city)
     metrics = get_city_live_metrics(db, city_obj.id) if city_obj else {"avg_pm25": 68.0}

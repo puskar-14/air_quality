@@ -88,6 +88,7 @@ export default function ScenarioSimulatorPage() {
             </div>
             <input
               type="range"
+              aria-label="Arterial vehicular traffic delta percentage"
               min="-60"
               max="50"
               step="5"
@@ -108,6 +109,7 @@ export default function ScenarioSimulatorPage() {
             </div>
             <input
               type="range"
+              aria-label="Industrial and kiln emissions delta percentage"
               min="-60"
               max="50"
               step="5"
@@ -128,6 +130,7 @@ export default function ScenarioSimulatorPage() {
             </div>
             <input
               type="range"
+              aria-label="Construction and road dust delta percentage"
               min="-60"
               max="50"
               step="5"
@@ -146,6 +149,7 @@ export default function ScenarioSimulatorPage() {
             </div>
             <input
               type="range"
+              aria-label="Urban green canopy expansion percentage"
               min="0"
               max="50"
               step="5"

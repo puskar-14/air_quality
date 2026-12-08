@@ -11,6 +11,7 @@ router = APIRouter(prefix="/source-attribution", tags=["AI Pollution Source Attr
 
 @router.get("", response_model=SourceAttributionOut)
 async def get_attribution(city: str = "Kharagpur", db: Session = Depends(get_db)):
+    """Compute chemical mass balance source attribution across traffic, dust, industry, and biomass."""
     city_obj = get_city_or_default(db, city)
         
     weather = await fetch_realtime_weather(city_obj.latitude, city_obj.longitude)

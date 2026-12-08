@@ -11,6 +11,7 @@ router = APIRouter(prefix="/dashboard", tags=["Citizen, Researcher & Government 
 
 @router.get("/stats")
 async def get_dashboard_stats(city: str = "Kharagpur", db: Session = Depends(get_db)):
+    """Return live composite AQI, PM2.5, weather, and alert metrics for a city dashboard."""
     city_obj = get_city_or_default(db, city)
     weather = await fetch_realtime_weather(city_obj.latitude, city_obj.longitude)
     metrics = get_city_live_metrics(db, city_obj.id)
