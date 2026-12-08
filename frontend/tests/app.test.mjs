@@ -34,12 +34,13 @@ test('Navbar.jsx provides accessible landmarks, combobox/listbox roles, and butt
   assert.match(navSrc, /aria-label="Refresh real-time telemetry"/);
 });
 
-test('AirSenseChatPage.jsx provides accessible dialog modal, live log region, and Escape handler', () => {
+test('AirSenseChatPage.jsx and LlmSettingsModal.jsx provide accessible dialog, log region, and Escape handler', () => {
   const chatSrc = readFrontendFile('src/pages/AirSenseChatPage.jsx');
+  const modalSrc = readFrontendFile('src/components/chat/LlmSettingsModal.jsx');
   assert.match(chatSrc, /role="log"/);
   assert.match(chatSrc, /aria-live="polite"/);
-  assert.match(chatSrc, /role="dialog"/);
-  assert.match(chatSrc, /aria-modal="true"/);
+  assert.match(modalSrc, /role="dialog"/);
+  assert.match(modalSrc, /aria-modal="true"/);
   assert.match(chatSrc, /e\.key === 'Escape'/);
 });
 
@@ -122,8 +123,34 @@ test('Shared useLocationSearch hook and session-scoped LLM keys are wired proper
   const navSrc = readFrontendFile('src/components/Navbar.jsx');
   const liveSrc = readFrontendFile('src/pages/LiveAqiPage.jsx');
   const chatSrc = readFrontendFile('src/pages/AirSenseChatPage.jsx');
+  const modalSrc = readFrontendFile('src/components/chat/LlmSettingsModal.jsx');
   assert.match(navSrc, /useLocationSearch/);
   assert.match(liveSrc, /useLocationSearch/);
   assert.match(chatSrc, /sessionStorage\.setItem\(['"]urbanair_llm_key['"]/);
-  assert.match(chatSrc, /htmlFor="llm-api-key-input"/);
+  assert.match(modalSrc, /htmlFor="llm-api-key-input"/);
+});
+
+test('All JSX files enforce explicit button types, semantic clicks, and modular page sizes', () => {
+  function walk(dir) {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walk(full));
+      else if (entry.name.endsWith('.jsx')) out.push(full);
+    }
+    return out;
+  }
+
+  const jsxFiles = walk(path.join(frontendRoot, 'src'));
+  assert.ok(jsxFiles.length >= 25);
+  for (const file of jsxFiles) {
+    const src = fs.readFileSync(file, 'utf8');
+    const rel = path.relative(frontendRoot, file);
+    assert.doesNotMatch(src, /<div[^>]*onClick/, `${rel} uses non-semantic clickable div`);
+    assert.doesNotMatch(src, /<span[^>]*onClick/, `${rel} uses non-semantic clickable span`);
+    assert.doesNotMatch(src, /<button\b(?![^>]*\btype=)[^>]*>/, `${rel} has button missing explicit type`);
+    if (rel.startsWith(`src${path.sep}pages${path.sep}`)) {
+      assert.ok(src.split('\n').length <= 420, `${rel} exceeds modular 420-line limit`);
+    }
+  }
 });

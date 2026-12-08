@@ -213,6 +213,7 @@ export default function PlannerPage() {
           <div className="pt-3 border-t border-dark-border/60 flex items-center justify-between text-[11px] text-[#9DC4B5]">
             <span>Model: Boundary Layer Thermal Mixing Ensemble</span>
             <button
+              type="button"
               onClick={handlePlanActivity}
               className="text-white hover:text-brand-300 font-semibold flex items-center gap-1"
             >

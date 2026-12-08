@@ -1,10 +1,12 @@
 import logging
 import os
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import settings
 from app.database import engine, Base, SessionLocal
@@ -72,15 +74,52 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
+_RATE_LIMIT_BUCKETS: dict = defaultdict(deque)
+_RATE_LIMIT_ROUTES = {
+    "/api/v1/auth/login": 25,
+    "/api/v1/auth/register": 15,
+    "/api/v1/chat": 40,
+    "/api/v1/chat/save-key": 10,
+}
+
+CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; "
+    "font-src 'self' data: https://fonts.gstatic.com; "
+    "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://unpkg.com; "
+    "connect-src 'self' https:; "
+    "frame-ancestors 'none'; "
+    "object-src 'none'; "
+    "base-uri 'self'"
+)
+
+
 @app.middleware("http")
-async def add_security_headers(request: Request, call_next):
-    """Attach standard HTTP security headers to every API and SPA response."""
+async def add_security_and_rate_limit(request: Request, call_next):
+    """Enforce sliding-window rate limits on sensitive endpoints and attach security headers."""
+    limit = _RATE_LIMIT_ROUTES.get(request.url.path)
+    if limit and request.method == "POST":
+        client_ip = request.client.host if request.client else "unknown"
+        bucket = _RATE_LIMIT_BUCKETS[(client_ip, request.url.path)]
+        now = time.monotonic()
+        while bucket and now - bucket[0] > 60.0:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Too many requests. Please retry shortly."},
+                headers={"Retry-After": "60"},
+            )
+        bucket.append(now)
+
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
     response.headers.setdefault("Permissions-Policy", "geolocation=(self), camera=(), microphone=()")
+    response.headers.setdefault("Content-Security-Policy", CSP_POLICY)
     return response
 
 # Register API Routers

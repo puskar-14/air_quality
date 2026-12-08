@@ -1,5 +1,42 @@
+"""Multi-criteria chemical tracer ratio and meteorological source attribution model."""
+
 from datetime import datetime
-from typing import Dict, Any, List
+from typing import Dict, Any, Tuple
+
+
+def _compute_source_weights(ratio_pm: float, no2: float, so2: float, wind_speed: float) -> Tuple[float, float, float, float, float]:
+    """Adjust base semi-urban emission sector weights using pollutant tracers and wind."""
+    traffic, dust, industrial, biomass, domestic = 35.0, 25.0, 20.0, 12.0, 8.0
+    if no2 > 35:
+        traffic, industrial = traffic + 8.0, industrial + 3.0
+    elif no2 < 15:
+        traffic -= 6.0
+
+    if ratio_pm < 0.45:
+        dust, traffic = dust + 12.0, traffic - 5.0
+    elif ratio_pm > 0.65:
+        biomass, traffic, dust = biomass + 8.0, traffic + 4.0, dust - 8.0
+
+    if so2 > 25:
+        industrial += 10.0
+    elif so2 < 8:
+        industrial -= 4.0
+
+    if wind_speed < 6.0:
+        traffic, dust = traffic + 4.0, dust + 4.0
+
+    return traffic, dust, industrial, biomass, domestic
+
+
+def _build_evidence_indicators(ratio_pm: float, no2: float, so2: float, wind_speed: float) -> list:
+    """Format diagnostic chemical and meteorological indicators for API explainability."""
+    return [
+        {"indicator": "PM2.5 / PM10 Ratio", "value": f"{round(ratio_pm, 2)}", "significance": "Dominance of fine vs coarse aerosol"},
+        {"indicator": "Ambient NO2 Marker", "value": f"{no2} µg/m³", "significance": "Diesel and high-temperature combustion indicator"},
+        {"indicator": "Ambient SO2 Marker", "value": f"{so2} µg/m³", "significance": "Industrial coal / fuel oil combustion marker"},
+        {"indicator": "Ventilation Index", "value": f"{wind_speed} km/h", "significance": "Atmospheric dispersion capability"},
+    ]
+
 
 def compute_source_attribution(
     pm25: float,
@@ -9,59 +46,17 @@ def compute_source_attribution(
     co: float,
     wind_speed: float,
     wind_direction: float,
-    city_name: str = "Kharagpur"
+    city_name: str = "Kharagpur",
 ) -> Dict[str, Any]:
-    """
-    Multi-criteria chemical tracer ratio and environmental dispersion attribution model.
-    Evaluates:
-    - PM2.5 / PM10 ratio (> 0.6 indicates combustion/secondary aerosols; < 0.4 indicates crustal road dust)
-    - NO2 levels (marker for high-temperature diesel and vehicular exhaust)
-    - SO2 levels (marker for coal combustion / industrial boilers)
-    - Wind vector and local industrial corridor alignment (NH6 / Kalaikunda industrial belts)
-    """
+    """Estimate pollution sector percentages using chemical mass balance ratios and wind dispersion."""
     ratio_pm = (pm25 / max(pm10, 1.0)) if pm10 > 0 else 0.55
-    
-    # Base heuristic weights for Kharagpur semi-urban environment
-    traffic_weight = 35.0
-    dust_weight = 25.0
-    industrial_weight = 20.0
-    biomass_weight = 12.0
-    domestic_weight = 8.0
+    traffic, dust, industrial, biomass, domestic = _compute_source_weights(ratio_pm, no2, so2, wind_speed)
+    total = traffic + dust + industrial + biomass + domestic
 
-    # Adjust based on observed chemical tracers:
-    # 1. High NO2 (> 40 ug/m3) strongly elevates vehicular exhaust share
-    if no2 > 35:
-        traffic_weight += 8.0
-        industrial_weight += 3.0
-    elif no2 < 15:
-        traffic_weight -= 6.0
-
-    # 2. Low PM2.5/PM10 ratio means elevated coarse particles -> road dust and construction
-    if ratio_pm < 0.45:
-        dust_weight += 12.0
-        traffic_weight -= 5.0
-    elif ratio_pm > 0.65:
-        # High fine particle fraction -> combustion / waste burning
-        biomass_weight += 8.0
-        traffic_weight += 4.0
-        dust_weight -= 8.0
-
-    # 3. High SO2 (> 25 ug/m3) indicates industrial combustion / foundry emissions
-    if so2 > 25:
-        industrial_weight += 10.0
-    elif so2 < 8:
-        industrial_weight -= 4.0
-
-    # 4. Low wind speeds (< 6 km/h) trap road dust and hyper-local exhaust
-    if wind_speed < 6.0:
-        traffic_weight += 4.0
-        dust_weight += 4.0
-
-    total = traffic_weight + dust_weight + industrial_weight + biomass_weight + domestic_weight
-    traffic_pct = round((traffic_weight / total) * 100, 1)
-    dust_pct = round((dust_weight / total) * 100, 1)
-    industrial_pct = round((industrial_weight / total) * 100, 1)
-    biomass_pct = round((biomass_weight / total) * 100, 1)
+    traffic_pct = round((traffic / total) * 100, 1)
+    dust_pct = round((dust / total) * 100, 1)
+    industrial_pct = round((industrial / total) * 100, 1)
+    biomass_pct = round((biomass / total) * 100, 1)
     domestic_pct = round(100.0 - (traffic_pct + dust_pct + industrial_pct + biomass_pct), 1)
 
     sources = [
@@ -73,13 +68,11 @@ def compute_source_attribution(
     ]
     dominant = max(sources, key=lambda s: s["pct"])
 
-    # Meteorological description
-    wind_text = f"Wind at {wind_speed} km/h blowing from {round(wind_direction)}°"
-    if wind_speed < 5.0:
-        met_influence = "Atmospheric stagnation observed; limited horizontal transport accelerates local pollutant accumulation."
-    else:
-        met_influence = f"Active ventilation regime ({wind_speed} km/h); moderate dispersion downwind of arterial corridors."
-
+    met_influence = (
+        "Atmospheric stagnation observed; limited horizontal transport accelerates local pollutant accumulation."
+        if wind_speed < 5.0
+        else f"Active ventilation regime ({wind_speed} km/h); moderate dispersion downwind of arterial corridors."
+    )
     explanation = (
         f"Chemical ratio analysis indicates a PM2.5/PM10 fraction of {round(ratio_pm, 2)}. "
         f"{dominant['name']} accounts for the highest estimated contribution ({dominant['pct']}%) "
@@ -87,13 +80,6 @@ def compute_source_attribution(
         "Values represent model-inferred attribution likelihoods based on chemical ratios and spatial land use, "
         "not direct smokestack or tailpipe telemetry."
     )
-
-    evidence_indicators = [
-        {"indicator": "PM2.5 / PM10 Ratio", "value": f"{round(ratio_pm, 2)}", "significance": "Dominance of fine vs coarse aerosol"},
-        {"indicator": "Ambient NO2 Marker", "value": f"{no2} µg/m³", "significance": "Diesel and high-temperature combustion indicator"},
-        {"indicator": "Ambient SO2 Marker", "value": f"{so2} µg/m³", "significance": "Industrial coal / fuel oil combustion marker"},
-        {"indicator": "Ventilation Index", "value": f"{wind_speed} km/h", "significance": "Atmospheric dispersion capability"}
-    ]
 
     return {
         "city_name": city_name,
@@ -107,5 +93,5 @@ def compute_source_attribution(
         "meteorological_influence": met_influence,
         "confidence": "HIGH" if wind_speed > 0 else "MEDIUM",
         "explanation": explanation,
-        "evidence_indicators": evidence_indicators
+        "evidence_indicators": _build_evidence_indicators(ratio_pm, no2, so2, wind_speed),
     }

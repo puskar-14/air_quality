@@ -23,6 +23,7 @@ def test_security_headers_and_cors():
         assert resp.headers.get("x-frame-options") == "DENY"
         assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
         assert resp.headers.get("x-permitted-cross-domain-policies") == "none"
+        assert "default-src 'self'" in (resp.headers.get("content-security-policy") or "")
         assert resp.headers.get("access-control-allow-origin") == "http://localhost:5173"
 
 
@@ -292,3 +293,54 @@ def test_planner_chat_aqi_and_all_remaining_endpoints():
         )
         assert evt_resp.status_code == 200
         assert "suitability_verdict" in evt_resp.json()
+
+
+def test_decomposed_domain_engines_and_rate_limiter():
+    """Verify refactored environmental service modules and API sliding-window rate limiter."""
+    from app.services.anomaly_detection import detect_pollution_anomalies
+    from app.services.dispersion_model import calculate_dispersion_vectors
+    from app.services.equity_engine import compute_neighbourhood_equity
+    from app.services.route_optimizer import optimize_exposure_routes
+    from app.services.source_attribution import compute_source_attribution
+    from app.services.scenario_engine import simulate_urban_intervention
+    from app.services.ml_forecasting import forecast_engine
+    from app.main import _RATE_LIMIT_BUCKETS
+
+    anomalies = detect_pollution_anomalies(
+        {"pm25": 165.0, "pm10": 110.0, "no2": 32.0, "so2": 14.0},
+        {"pm25": 65.0, "pm10": 110.0, "no2": 25.0, "so2": 12.0},
+        {"pm25": 18.0, "pm10": 25.0, "no2": 8.0, "so2": 4.0},
+    )
+    assert isinstance(anomalies, list) and len(anomalies) >= 2
+
+    disp = calculate_dispersion_vectors(22.335, 87.315, 11.0, 140.0, 120.0)
+    assert len(disp["plume_trajectory"]) > 0
+
+    equity = compute_neighbourhood_equity(
+        [{"name": "Test Zone", "center_lat": 22.34, "center_lon": 87.32, "current_aqi": 150.0, "distance_to_station_km": 4.0, "population_density": 14000.0, "green_cover_pct": 12.0}]
+    )
+    assert len(equity) == 1 and "equity_index" in equity[0] and equity[0]["rank"] == 1
+
+    route_out = optimize_exposure_routes(22.315, 87.310, 22.340, 87.320, mode="cycling")
+    assert len(route_out["options"]) == 3
+
+    src_out = compute_source_attribution(110.0, 190.0, 48.0, 28.0, 1.5, 4.5, 130.0)
+    assert abs((src_out["traffic_pct"] + src_out["road_dust_pct"] + src_out["industrial_pct"] + src_out["waste_biomass_pct"] + src_out["domestic_other_pct"]) - 100.0) < 0.5
+
+    scen_out = simulate_urban_intervention(-30.0, -15.0, -25.0, 20.0)
+    assert scen_out["simulated_aqi"] < scen_out["baseline_aqi"]
+
+    fc_out = forecast_engine.generate_forecasts(95.0, {"temperature": 26.0, "relative_humidity": 78.0, "wind_speed": 7.0})
+    assert len(fc_out["forecasts"]) == 4
+
+    # Rate limit verification on sensitive POST /api/v1/chat/save-key (threshold 10/min)
+    _RATE_LIMIT_BUCKETS.clear()
+    try:
+        with TestClient(app) as client:
+            statuses = [
+                client.post("/api/v1/chat/save-key", json={"provider": "gemini", "api_key": "dummy"}).status_code
+                for _ in range(11)
+            ]
+            assert 429 in statuses
+    finally:
+        _RATE_LIMIT_BUCKETS.clear()

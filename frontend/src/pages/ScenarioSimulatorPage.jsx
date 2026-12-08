@@ -66,6 +66,7 @@ export default function ScenarioSimulatorPage() {
           <div className="flex items-center justify-between border-b border-dark-border pb-3">
             <h2 className="text-base font-bold text-white">Policy Parameters</h2>
             <button
+              type="button"
               onClick={() => {
                 setTrafficDelta(-30);
                 setIndustrialDelta(-15);

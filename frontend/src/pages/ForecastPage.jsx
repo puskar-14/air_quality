@@ -116,6 +116,7 @@ export default function ForecastPage() {
             {[6, 12, 24, 48].map((h) => (
               <button
                 key={h}
+                type="button"
                 onClick={() => setSelectedHorizon(h)}
                 className={`px-3 py-1 rounded text-xs font-mono font-semibold transition-all ${
                   selectedHorizon === h
